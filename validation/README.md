@@ -23,7 +23,8 @@ corrections; ORFS at TT for ASAP7.
 **Run:** `flow/validate.sh <label>` (one `jobq` job per design, work in `work_<label>/`, not in git), then
 `flow/compare.py work_<label> results/<stored set>`; store an accepted set with `--store` into `results/<set>/`.
 Budget, with 4 threads per design: the SRAM22 design a few minutes, the ASAP7 core about 15 min, the latch core 40 to
-90 min, the adder-tree core about 2 h; longer when the machine is busy.
+90 min per attempt (about 4 h since remedy A, with two hold retries), the adder-tree core about 2 h; longer when the
+machine is busy.
 The output load is the PDK's default (`OUTPUT_CAP_LOAD` 33.442 fF, recorded in each `harden.json`), with no port
 buffers (sky130 5.1).
 
@@ -38,13 +39,44 @@ smaller core: `lmem16` is the same RTL and testbench with 16 instead of 64 hidde
 - Its clock gates are placed at the centre of their rows and fixed before CTS (`FIRM_CLOCK_GATES`). Without this,
   OpenROAD `dcf3613`'s CTS left one row clock gate without its clock (sky130 notes 9.2).
 - It uses a 0.2 ns hold margin after CTS, by the owner's decision. With the default 0.1 ns, hold failed at ff
-  (sky130 notes 5.1).
+  (sky130 notes 5.1). With remedy A (2026-11-22) the ladder raised it to 0.4 ns: at 0.2 and 0.3 ns the congested
+  global routing detoured one clock net, and hold failed by 2.9 and 2.1 ns (sky130 notes 5.3).
 
-## Stored set `results/2026-11-20_defaults`
+## Stored set `results/2026-11-22_defaults`
 
 The current defaults: LibreLane 3.0.16, open_pdks `8afc834`, ORFS `ef2cb37` (ASAP7 SRAM-Vt), OSS CAD Suite 2026-10-24
-(Icarus 14). Every check passes: DRC 0, setup and hold met (9 corners for sky130), SDF errors 0, testbenches pass.
+(Icarus 14), and in sky130 synthesis remedy A (`tools/sky130_hd_no_synth_drive1.cells`, a rule since 2026-11-22, sky130
+notes 5.1). Every check passes: DRC 0, setup and hold met (9 corners for sky130), SDF errors 0, testbenches pass.
 Every later set is compared with this one.
+
+The three sky130 designs were hardened again with remedy A (label `drv1a`, `PYTHONHASHSEED` 0). `min32_asap7` is the
+entry of 2026-11-20 (label `fixlk`): remedy A is a sky130 setting.
+
+| design | accepted utilisation | cells | hold buffers | worst hold | power (window average) | run time |
+|---|---|---|---|---|---|---|
+| `sram_probe` | 30 % | 601 | 11 | +0.124 ns | 2.445 µW | 1 min |
+| `lmem16` | 30 %, hold margin 0.4 ns | 41 711 | 2 664 | +0.092 ns | 0.605 µW (2.42 nJ per bin) | 255 min, 3 attempts |
+| `snn2_d` | 30 % | 36 688 | 0 | +0.118 ns | 0.374 µW | 103 min |
+| `min32_asap7` | 60 % | 16 667 | (ORFS) | +0.044 ns (TT) | 0.564 µW | 14 min |
+
+Cells exclude tap cells. The powers include leakage and the root-clock correction. Run times are for one `jobq` job
+each, with 4 threads, once the job had started.
+
+What remedy A changed against `results/2026-11-20_defaults` (the same tools otherwise):
+- Power −0.2 % (`sram_probe`, where the macro's leakage dominates), −3.7 % (`lmem16`) and −2.6 % (`snn2_d`). Leakage
+  fell 0.0, 5.7 and 3.1 %, dynamic power 4.5, 2.7 and 2.1 %.
+- Cell area −14.7, −2.9 and −5.1 %, with 6.2, 5.9 and 2.8 % more cells. The core shrank 1.4, 11.6 and 7.0 %, since
+  the utilisation is relative to the synthesised area.
+- `lmem16`: the global-routing overflow tripled (3 735 → 11 755). At the 0.2 ns and 0.3 ns margins one clock net was
+  detoured (0.68 and 0.72 pF instead of 0.09 pF), and hold failed after routing by 2.93 and 2.10 ns. The 0.4 ns retry
+  routed it normally and passed (sky130 notes 5.3). Its 2 664 hold buffers draw 0.054 µW; the 700 before drew
+  0.018 µW.
+- `snn2_d` and `sram_probe`: accepted at the first attempt; hold buffers 1 → 0 and 4 → 11.
+
+A trial with `CTS_ROOT_BUFFER: sky130_fd_sc_hd__clkbuf_4` on `snn2_d` (label `rbuf4`, not stored) gave −6.7 % power
+and needed a hold retry (sky130 notes 5.1).
+
+## Previous set `results/2026-11-20_defaults` (kept)
 
 It is the set of 2026-11-06 (`results/2026-11-06_defaults`, kept) with a new `min32_asap7`. Since 2026-11-20 the ASAP7
 power reads the leakage-corrected liberty copies (ASAP7 notes 9.5). The hardening is identical, and internal and
@@ -58,19 +90,20 @@ sky130 results are unchanged.
 | `snn2_d` | 30 % | 35 702 | 1 | +0.125 ns | 0.384 µW | 140 min |
 | `min32_asap7` | 60 % | 16 667 | (ORFS) | +0.044 ns (TT) | 0.564 µW (2026-11-06: 0.477) | 14 min |
 
-Cells exclude tap cells. The powers include leakage and the root-clock correction. Run times are for one `jobq` job
-each, with 4 threads, once the job had started. They depend on the machine's load and on the flow: a rerun on
-2026-11-06 took 1, 41, 110 and 15 min. The stored `lmem16` hardening (91 min, now 39) had run beside another long
+Run times depend on the machine's load and on the flow: a rerun on 2026-11-06 took 1, 41, 110 and 15 min. The stored `lmem16` hardening (91 min, now 39) had run beside another long
 job, and the simulations, now without physical-only cells, take under a minute and 4 min instead of 26 and 28.
+
+## Reproducing a stored set
 
 LibreLane's runs are not always bit-identical (sky130 notes 11): OpenROAD `dcf3613` breaks some ties by heap address,
 and Python's hash randomisation and the lengths of the paths change the addresses. The flow fixes `PYTHONHASHSEED` (0)
-since 2026-11-06; the stored numbers were hardened before, without it. A seeded rerun on 2026-11-06 (`work_seed0`, a
+since 2026-11-06; the sets up to 2026-11-20 were hardened before, without it, and the set of 2026-11-22 with it. A seeded rerun on 2026-11-06 (`work_seed0`, a
 label as long as the stored set's `trial`) reproduced every number of the four designs to the last digit, and the
 design files of every hardening step of the three sky130 designs byte for byte (dates and paths aside). A second
 seeded hardening of `lmem16`, in `work_seed0b` (a path one character longer), broke one tie in CTS the other way (two
 clock buffers mirrored); the next step erased it, and it too ended on the stored layout. **To compare with a stored
-set to the last digit, use a label as long as the stored set's** (5 characters: `trial`, and `fixlk` for the ASAP7 entry): with another length, a tie
+set to the last digit, use a label as long as the stored set's** (5 characters: `drv1a` for the sky130 entries of
+2026-11-22, `trial` for those of 2026-11-06, and `fixlk` for the ASAP7 entry): with another length, a tie
 can move a number slightly, until LibreLane ships an OpenROAD with the upstream fixes. One unseeded rerun with the
 default 0.1 ns margin did not reproduce an earlier one (worst hold −0.003 instead of −0.057 ns).
 

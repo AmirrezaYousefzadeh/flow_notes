@@ -7,6 +7,33 @@ in `inbox/`.
 
 ---
 
+## 2026-11-22: sky130 synthesis uses drive-1 cells (remedy A is now a rule); re-measure baselines
+
+sky130 notes 6.19 (1.1, 5.1, 5.3, 6.1). **Everyone with sky130 numbers from LibreLane must act.**
+- **The rule:** set `SYNTH_EXCLUDED_CELL_FILE` to `tools/sky130_hd_no_synth_drive1.cells` (copy it into your project
+  with the `flow_notes` commit, like every tool). It is the PDK's `no_synth.cells` without its 91 drive-1 logic, adder
+  and flip-flop cells. Keep remedy B (`EXTRA_EXCLUDED_CELLS`). The PDK's list keeps Yosys at drive 2, and OpenROAD
+  `dcf3613` no longer sizes cells down.
+- **What it gives:** −0.2 to −3.7 % power and −3 to −15 % cell area on the validation designs, −8 % energy on a
+  34 000-cell core (−19 % at 1.28 V), −14 % on a 233 000-cell decoder with drive-1 cells placed by hand.
+- **What to do:** harden and measure again every design and baseline you compare, all with the same list, and state
+  it with your numbers. Do not mix numbers from before and after 2026-11-22.
+- **Watch routing and hold:** at a set utilisation the core shrinks with the cell area. On the validation latch core
+  the global routing got congested, one clock net was detoured, and hold failed by 2.9 ns after routing; the ladder's
+  hold retries found a clean routing at a 0.4 ns margin. A hold failure of nanoseconds after routing points to a
+  detoured clock net (5.3). Drive-1 logic also gets more hold delay cells.
+- **Two hold findings** (6.1): LibreLane's default SDC applies the clock uncertainty (0.25 ns) to hold as well as
+  setup, on top of the repair margin: state your hold uncertainty. And the repair puts delay cells inside the logic,
+  where glitches toggle them: on a drive-1 decoder, one delay cell at each register output, written in the RTL, cut
+  their power from 0.83 to 0.29 µW (−8.5 % in total).
+- **Measured, not a rule:** `CTS_ROOT_BUFFER: sky130_fd_sc_hd__clkbuf_4` instead of the PDK's `clkbuf_16` cut power
+  6.7 % on the validation adder-tree core and needed one hold retry (5.1). CTS uses that cell at the root of every
+  clock net, at the last tree level and for the delay buffers, so designs with many clock gates pay most for
+  `clkbuf_16`. If you change it, state it.
+- The validation's stored set is now `results/2026-11-22_defaults`.
+
+---
+
 ## 2026-11-20: ASAP7 leakage was 16–37 % too low; use the corrected liberty copies for power
 
 ASAP7 notes 5.3 (9.5). **Everyone with ASAP7 power numbers must act.**

@@ -39,6 +39,7 @@ GRT_RESIZER_HOLD_MAX_BUFFER_PCT: 80
 DESIGN_REPAIR_BUFFER_INPUT_PORTS: false
 DESIGN_REPAIR_BUFFER_OUTPUT_PORTS: false
 EXTRA_EXCLUDED_CELLS: ["sky130_fd_sc_hd__clkdlybuf4s*"]
+SYNTH_EXCLUDED_CELL_FILE: $TOOLS/sky130_hd_no_synth_drive1.cells
 EOF
 # the design's own settings: a key the flow already wrote is replaced, not duplicated
 CONFIG_EXTRA="$CONFIG_EXTRA" python3 - "$CFG" <<'PY'
@@ -96,6 +97,8 @@ summary = {
     "output_cap_load_fF": json.load(open(f"{run}/resolved.json")).get("OUTPUT_CAP_LOAD"),
     "hold_margin_ns": json.load(open(f"{run}/resolved.json")).get("PL_RESIZER_HOLD_SLACK_MARGIN"),
     "clock_gates_fixed_before_cts": bool(os.environ.get("PRE_CTS_TCL")),
+    "synth_excluded_cell_file": json.load(open(f"{run}/resolved.json")).get("SYNTH_EXCLUDED_CELL_FILE"),
+    "cts_root_buffer": json.load(open(f"{run}/resolved.json")).get("CTS_ROOT_BUFFER"),
     "pythonhashseed": os.environ.get("PYTHONHASHSEED"), "versions": versions}
 json.dump(summary, open(f"{work}/harden.json", "w"), indent=1)
 print(json.dumps({k: v for k, v in summary.items() if k not in ("attempts", "versions")}))

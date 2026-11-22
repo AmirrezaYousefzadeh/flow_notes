@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.18, last updated 2026-11-14.** The full history is in "Version history" at the end.
+**Version 6.19, last updated 2026-11-22.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130 on this machine. It is written for engineers
 and AI agents. Everything here was learned the hard way, in several research designs measured on this machine:
@@ -227,9 +227,10 @@ path: a broken link to a liberty file makes a macro silently disappear from the 
     new versions.
   - Remedies: (B) `EXTRA_EXCLUDED_CELLS: ["sky130_fd_sc_hd__clkdlybuf4s*"]` keeps the delay cells out of synthesis
     and repair (the workaround given upstream; hold repair keeps `dlygate*`): **a rule since 2026-10-30** (5.1). (A),
-    not yet a rule, being measured on real cores: a `SYNTH_EXCLUDED_CELL_FILE` without the drive-1 logic cells (the
-    PDK list minus its `_1` entries of the `a*`, `o*`, `and`, `or`, `nand`, `nor`, `xor2`, `xnor2`, `inv` and `df*`
-    cells) lets Yosys map to drive 1 and the repair size up only where needed. On LibreLane's 289-cell `spm` example
+    **a rule since 2026-11-22** (5.1): a `SYNTH_EXCLUDED_CELL_FILE` without the drive-1 logic cells
+    (`tools/sky130_hd_no_synth_drive1.cells`: the PDK list minus its 91 drive-1 entries of the `a*`, `o*`, `and*`,
+    `or*`, `nand*`, `nor*`, `xor2`, `xnor2`, `inv`, `maj3`, `mux2i`, `fah*`, `ha` and `df*` cells) lets Yosys map to
+    drive 1 and the repair size up only where needed. On LibreLane's 289-cell `spm` example
     (all runs DRC-clean and timing-clean): B −2 % cell area; A −9 % cell area and −9 % estimated power, but twice the
     hold delay cells (33 → 63); A and B −12 % area. On a 34 000-cell core, A gave a drive-1 netlist that the repair
     kept (it resized 423 cells, up where needed: `dfxtp_1` 3 466, `dfxtp_2` 167), with a few more slew violations
@@ -244,9 +245,20 @@ path: a broken link to a liberty file makes a macro silently disappear from the 
     drive-1 cells the core no longer routed at 40 % (detailed routing stalled at 89 000 violations where the drive-2
     netlist converged at the same placed utilisation) and was accepted at 30 %: core area +24 %, wire length +15 %, 1
     300 more buffers, all included in the energies above. Without the clock routing rule (`CTS_APPLY_NDR: none`) the
-    violations at 40 % fell to a third, but routing still did not converge (5.1). Set B with a list in the configuration file, not with
-    `--override-config` (the quotes reach Tcl and stop the flow). Until the notes decide on A, harden every compared
-    design with the same settings and state them.
+    violations at 40 % fell to a third, but routing still did not converge (5.1). **On a 233 000-cell decoder**
+    (2 × 128 neurons and a ROM; LibreLane defaults with B), drive-1 cells instantiated by hand (neuron datapaths
+    mapped by ABC onto a drive-1-only liberty and proven equal to the RTL, ROM columns of drive-1 NOR/NAND cells) cut
+    the power over three test sessions from 7.725 to 6.643 µW (−14.0 % at tt, SDF activity, decap-free, root-clock
+    correction): leakage 1.06 → 0.74 µW, cell area 2.28 → 1.92 mm², still routed at 30 % with the first hold margin.
+    Its hold delay cells drew more (0.52 → 0.83 µW on one session; see 6.1 for where they went). **On the reference
+    set** (`validation/`, 2026-11-22, B in every run), A lowered the power of all three sky130 designs: the SRAM22
+    probe −0.2 % (the macro's leakage dominates), the latch core −3.7 % and the adder-tree core −2.6 %. Cell area fell
+    14.7, 2.9 and 5.1 %. At a set utilisation the core shrinks with the synthesised area (−1.4, −11.6 and −7.0 %), so
+    a wire-dominated core gets more congested. The latch core's global-routing overflow tripled (3 735 → 11 755), one
+    clock net was detoured, and hold failed by 2.9 ns after routing (5.3). The ladder's hold retries ended at a 0.4 ns
+    margin with 2 664 hold buffers instead of 700, which draw 0.054 µW of its 0.605 µW. Set B with a list in the
+    configuration file, not with `--override-config` (the quotes reach Tcl and stop the flow). Harden every compared
+    design with the same settings, and re-measure baselines from before 2026-11-22 with A.
 - **The routable utilisation can drop.** A flat 28 000-cell adder-tree core that routed at 40 % with OpenLane 2
   (global-routing overflow 10 506, detailed routing converged in 14 iterations) had 3.3× the overflow with LibreLane
   and never converged at 40 % (violations rising to 200 000); it routed at 30 %. Later the same core, synthesised
@@ -268,8 +280,8 @@ measurement; it reproduces the same power to the last digit). It is a reference 
 `jobq`), SDC, testbench, macro views and submission parser, and its names come from that design. It runs on the
 default versions (LibreLane 3.0.16), fails a measurement on any SDF annotation error or lost activity
 (`check_annotation.py`, 8.1) and records OpenSTA's group totals. Its configuration template keeps choices of that
-design that differ from 5.1 and 6.2: 0.5 ns hold margins, port buffers and input-port diodes, and sign-off at the
-typical corner only. Running several
+design that differ from 5.1 and 6.2: 0.5 ns hold margins, port buffers and input-port diodes, the PDK's synthesis
+cell list without remedies A and B (1.1), and sign-off at the typical corner only. Running several
 sessions in one queue job, declare the memory of all their Icarus compilations together.
 
 ## 3. RTL rules for a design you want to measure
@@ -347,8 +359,10 @@ flow's template (`tools/reference_flow/config.template.yaml`) is an example, wit
 | `*_HOLD_MAX_BUFFER_PCT` | 80 (default 50) | Hold buffers are numerous: 15 % of the cells in one design. LibreLane reports them as `design__instance__count__hold_buffer`, but only the last repair step's: with `RUN_POST_GRT_RESIZER_TIMING: true` and nothing left to repair after global routing, `final/metrics.json` said 0 for a layout with 1 563 hold buffers. Count them in the netlist (instances `hold<N>`, cells `dlygate*`). |
 | `DESIGN_REPAIR_BUFFER_INPUT_PORTS: false`, `DESIGN_REPAIR_BUFFER_OUTPUT_PORTS: false` | false for a measurement (defaults true); true for a tapeout (section 12) | One buffer per port (in LibreLane 3.0.16 the delay cell `clkdlybuf4s25_1`, 1.1). They give a stand-alone chip defined loads and drives at its pins; a block measured as a part of an SoC needs none. Their power follows the ports' activity: 1 % of the dynamic power of a 700-cell reference design with 122 ports. Without output buffers, the block's own output drivers carry the SDC's output load (`OUTPUT_CAP_LOAD`, 33.4 fF by default, 8.8): set a load that fits the block's place in the SoC, and state it. |
 | `EXTRA_EXCLUDED_CELLS: ["sky130_fd_sc_hd__clkdlybuf4s*"]` | (default none) | OpenROAD `dcf3613` picks the delay cells `clkdlybuf4s*` as ordinary buffers in design repair (1.1; OpenROAD #10622). Excluding them cut cell area 2 % on an example with nothing worse; hold repair keeps `dlygate*`. Write the list in the configuration file: through `--override-config` the quotes reach Tcl and stop the flow. Remove it when upstream fixes the buffer choice. |
+| `SYNTH_EXCLUDED_CELL_FILE` | **`tools/sky130_hd_no_synth_drive1.cells`** (remedy A; a rule since 2026-11-22, owner's decision; default: the PDK's `no_synth.cells`) | The PDK's list keeps Yosys off every drive-1 logic cell and relies on a sizing-down that OpenROAD `dcf3613` no longer does, so the netlist stays at drive 2 (1.1). With the drive-1 cells allowed: −8 % energy at tt and −19 % at `ss_n40C_1v28` on a 34 000-cell adder-tree core, −14 % power on a 233 000-cell decoder (drive 1 by hand), −9 % on a small example. On the reference set (`validation/`): −0.2, −3.7 and −2.6 % power, −15, −3 and −5 % cell area. The costs: that adder-tree core routed only at 30 % instead of 40 % (1.1; the ladder of 5.3 takes the step); hold repair puts more delay cells into the faster logic (6.1); and the core shrinks with the cell area at a set utilisation, so a wire-dominated core gets more congested (a detoured clock net broke hold on the reference latch core, 5.3). |
 | `GRT_ALLOW_CONGESTION` | true (default false) | A congested design reaches detailed routing, where the watchdog (5.3) judges it. Measurement only; false for tapeout. |
 | `CTS_APPLY_NDR` | `none` for designs with many gated clock nets (LibreLane default `half`) | With the default 2×-spacing rule on the upper clock nets, LibreLane 3.0.16's global router aborted with `GRT-0228/0229` ("edge usage exceeds the maximum allowed") on a core with 3 743 gated clock nets, at 50, 30 and 20 % utilisation; `GRT_ALLOW_CONGESTION` does not cover it in our version (OpenROAD PR #11754, 2026-10-15, makes that guard honour `-allow_congestion`). The clock-net detours with clock NDRs are open upstream and got worse in OpenROAD 26Q4, which LibreLane 3.1 will ship (issue #11653; PRs #11963 and #12039 in progress). OpenLane 2 applied no clock NDR, so `none` also keeps results comparable. A latch memory with one gated clock per row is such a design: on a 158 000-cell latch core with 165 gated clocks, LibreLane's global router dropped the rule on 725 clock nets "to reduce congestion" (`GRT-0273 Disabled NDR`), and the core did not route at 30 % (209 796 violations after 7 iterations, 27 h) or 20 % (still in global routing after 36 h); OpenLane 2, without the rule, had routed it at 30 %. That the rule alone caused this is not tested. `GRT-0273` warnings in the global-routing log mean the rule costs routability: set `none`. A 34 000-cell core with 155 clock gates showed them too with `half` (64 clock nets with drive-2 cells, 6–8 with drive 1); With `none`, the drive-1 netlist still did not route at 40 % (same synthesis netlist and settings, port buffers on; 2026-11-09): 27 234 violations after 8 iterations instead of 88 820, stopped by the watchdog. So the rule costs routability there, but the drive-1 netlist's lost utilisation step (1.1) is not the rule's alone. Six other drive-1 adder-tree cores of that family (25 000–59 000 cells, 152–155 clock gates, no port buffers, `none`) routed at 40 % in 6–9 iterations. |
+| `CTS_ROOT_BUFFER` | the PDK's `sky130_fd_sc_hd__clkbuf_16` (kept; `clkbuf_4` measured on 2026-11-22, not a rule) | OpenROAD `dcf3613`'s CTS uses this cell far beyond the root: at the root of every clock net (the port and each clock-gate output, `clkbuf_0_*`), for the last tree level above the leaf buffers (`clkbuf_<level>_<n>__f_*`), for the register sub-trees (`clkbuf_regs_*`) and for the delay buffers that balance latencies (`delaybuf_*`). On the reference adder-tree core (155 clock gates, remedy A) that made 523 `clkbuf_16` beside 393 `clkbuf_8`. With `clkbuf_4` on the same netlist: power −6.7 % (0.374 → 0.348 µW; the clock part after the root-clock correction −32 %, logic and flip-flops unchanged) and cell area −1.8 %. The cost is hold. Clock latencies rose by a fifth (mean 2.18 → 2.64 ns at `max_tt`), and the worst gated clock's hold skew from 0.93 to 1.80 ns. The first attempt failed hold after routing by 42 ps at tt and ff (7 endpoints in one gated clock); the 0.2 ns retry passed with 35 hold buffers, so hardening took 239 instead of 103 min. Fine-grained clock gating multiplies these buffers: a decoder with one clock gate per neuron (6–8 flip-flops each) had 3 828 `clkbuf_16` among 4 221 clock buffers, 0.58 µW in the per-neuron clock trees, and 9.1 % more power than with one gate per group (one session). State the root buffer if you change it. |
 | `PL_RESIZER_SETUP_SLACK_MARGIN`, `GRT_RESIZER_SETUP_SLACK_MARGIN` | 0 for latch memories timed without waivers (defaults 0.05 and 0.025 ns) | Latches borrow time and report a setup slack of exactly 0; with a positive margin every weight latch is a "violation" that no move can improve, and `repair_timing` looped 80 000 times in an hour without changing anything. Sign-off still requires slack ≥ 0. |
 | utilisation / density | density = utilisation + 10 %, at most 95 % | This equals the flow's default (utilisation + 5 × cell padding + 10, with padding 0 on sky130); with the cell padding of 2 used for SRAM22 floorplans (5.5) the default would be +20. A large ROM core closed at 20 % and not at 30 %; the same netlist at 30 % and 20 % differed by 7 % in power. Small logic cores route at 60 %; latch and register-file cores only at 20–30 % (seven 60 % attempts were hopeless after 7 h). LibreLane can need a lower utilisation than OpenLane 2 (1.1). |
 
@@ -379,9 +393,25 @@ hand ran 2.8 days before anyone noticed.
   instead of stepping down. The margin acts only once it exceeds the repair's own estimate of the worst hold slack
   (its corners, its parasitics): below that the repair logs `RSZ-0033 No hold violations found` and the attempt
   repeats the previous layout (5.7).
+- **A hold failure of nanoseconds after routing can come from a detoured clock net.** On the reference latch core
+  with remedy A (`validation/`, 2026-11-22), the repair after CTS found 591 endpoints at the 0.2 ns margin and
+  inserted 996 hold buffers, yet sign-off failed at all 9 corners, by up to 2.93 ns at `max_ss`.
+  - The 11 worst of the 15 violations at `max_ss` (−2.93 to −0.30 ns) had their capture clock on one clock net. The
+    congested global router had sent it across the die (its route guide spanned 980 × 960 µm): 0.68 pF instead of
+    0.09 pF, with a 4.1 ns slew at `max_ss`. It was a branch between two levels of a gated tree, which the CTS
+    step's long-wire repair (`RSZ-0048`) had buffered with a `buf_6` and a `buf_4`.
+  - The repair after CTS estimates wires from the placement, so it cannot see this.
+  - The 0.3 ns retry routed that net the same way (0.72 pF, −2.10 ns). The 0.4 ns retry, with 2 664 hold buffers,
+    routed it at 0.09 pF and passed (+0.092 ns at `max_ff`). The retry helped by changing the routing, not by its
+    margin, and every retry added hold buffers everywhere (996, 1 715, 2 664).
+  - To recognise it, read the clock side of the worst hold path: a clock net of several tenths of a pF, or a slew of
+    nanoseconds, marks a detour. All three global routings ended with `GRT-0115` (congestion), at about three times
+    the overflow of the routing without remedy A (11 755 against 3 735).
 - **A crash is not a routing failure.** A ladder that treats any failed attempt as "did not route" steps down after a
   crash: one 40/30/20 % ladder ended "nothing converged" after 16 minutes of segmentation faults, and the core later
-  routed at 40 %. Stop (or rerun the same utilisation) on a crash; step down only on a routing result.
+  routed at 40 %. Stop (or rerun the same utilisation) on a crash; step down only on a routing result. Crashes
+  happen with CPU 0 fenced too: `Signal 11` in `sta::CheckCapacitanceLimits::findLimit` during design repair on a
+  233 000-cell core (2026-11-20), and an identical rerun passed.
 - **Never overwrite an accepted run by reusing its tag.** A resubmission with the same run tag deleted an accepted
   layout before it could be cancelled (LibreLane's `--overwrite`, or a script that clears the tag).
 - **Log every attempt**, accepted or rejected, with its reason and run time.
@@ -488,6 +518,23 @@ it is characterised at −40 °C.
   for hold), and the resizer repaired correspondingly less. LibreLane divides by `100.0`. Any project SDC copied from
   OpenLane 2's `base.sdc` must be fixed the same way (in OpenLane 2, `TIME_DERATING_CONSTRAINT: 5.0` in the
   configuration also fixes it). On one layout hardened with derating, a sign-off without it reported hold +0.326 ns instead of +0.245 ns; the effect on power has not been measured yet.
+- **LibreLane's default SDC applies the clock uncertainty to hold as well as setup.** Its `base.sdc` sets
+  `set_clock_uncertainty $::env(CLOCK_UNCERTAINTY_CONSTRAINT)` (0.25 ns unless the configuration says otherwise),
+  plus the 5 % early derate. The repair's hold margin (5.1) comes on top. In one drive-1 decoder, whose flow used a
+  0.3 ns margin, a register-to-register path at ff needed about 0.52 ns: 0.25 + 0.3 ns, less the flip-flop's
+  −0.03 ns hold time. With the default 0.1 ns margin it needs about 0.32 ns. A short loop gets delay cells: there, a
+  membrane register's 0.20 ns clock-to-Q plus 0.27 ns of logic back to its own input fell short. After CTS the clock skew is
+  computed from the tree, so for hold the uncertainty mostly adds margin, like the repair margin. Two of the
+  reference designs (`validation/`) copy LibreLane's line. The adder-tree core sets `set_clock_uncertainty -setup` to
+  the constraint and `-hold 0.05`. Either is valid: state your hold uncertainty with your numbers.
+- **Where the hold repair puts its delay cells matters as much as how many.** It places them on the path's nets,
+  often inside the logic, where they toggle with every glitch.
+  - In that decoder, about 8 600 of 11 223 delay cells sat on active neuron nets (1 801 of them at register
+    outputs, the rest at adder nodes and other inner nets) and drew 0.83 µW.
+  - One `dlygate4sd3_1` at each membrane-register output instead, instantiated in the RTL, cut them to 0.29 µW and
+    the total by 8.5 % (500 bins of one session; that layout needed the 0.4 ns hold retry).
+  - A delay cell behind a flip-flop toggles at most once per clock. Where a design has short register loops and
+    timing to spare, consider putting the delay there yourself.
 - Any SDC change means hardening again. Removing a latch waiver added 53 hold buffers to one design and 930 to
   another.
 
@@ -841,6 +888,7 @@ and `hvl` (1.1).
 | standard-cell leakage in the liberty | non-zero (not `sky130_fd_sc_ms`) |
 | decap cells in the fill | none, or their leakage reported separately (5.1) |
 | cells the flow inserted (hold and port buffers, diodes) | counted and stated with the result (1.1, 5.1) |
+| the synthesis cell list (`SYNTH_EXCLUDED_CELL_FILE`) | `tools/sky130_hd_no_synth_drive1.cells` (remedy A, 5.1), stated with the result |
 | an SDC copied from OpenLane 2's `base.sdc` | derating divides by `100.0` (6.1) |
 | every SDC exception matched at least one object | yes |
 | latches and flip-flops after synthesis | the numbers the RTL declares |
@@ -964,3 +1012,4 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 | 6.16 | 2026-11-09 | from the inbox: hold can fail at the low-voltage corner alone (−0.40 ns at `ss_n40C_1v28` on a core that met all 9 standard corners); a 0.3 ns margin after CTS fixed it, 0.2 ns did nothing (`RSZ-0033`, bit-identical layout); that hold repair ran 4.5 h (5.7, 5.3) |
 | 6.17 | 2026-11-12 | from the inbox, tested: without the clock routing rule the drive-1 adder-tree netlist still did not route at 40 % (27 234 instead of 88 820 violations), while six other drive-1 cores routed at 40 % (5.1, 1.1); `harden_ladder.sh` stops a hold retry whose repair logs `RSZ-0033` and tries the next margin at once (5.3) |
 | 6.18 | 2026-11-14 | from the inbox, reproduced: OSS CAD Suite's Yosys 0.70+219 hangs in `abc` without a terminal when `TMPDIR` has 36+ characters (Yosys #6448, fixed upstream after our build); `COLUMNS=1000`; `YOSYS_MAX_THREADS` (4, 1) |
+| 6.19 | 2026-11-22 | from the inbox, measured: remedy A (drive-1 cells in synthesis) is a rule, with `tools/sky130_hd_no_synth_drive1.cells` (owner's decision; 1.1, 5.1, checklist 10); on the reference set −0.2 to −3.7 % power, and a detoured clock net broke hold by 2.9 ns on the latch core (5.3); LibreLane's SDC applies the clock uncertainty to hold too, and where hold delay cells sit matters (6.1); `CTS_ROOT_BUFFER` `clkbuf_4` measured: −6.7 % power, a hold retry, not a rule (5.1); a `Signal 11` crash with CPU 0 fenced (5.3) |
