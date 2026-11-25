@@ -17,6 +17,9 @@
 # smashing") says nothing about routability: the ladder stops there instead of trying a sparser utilisation. So does
 # an attempt that LibreLane stops for disconnected pins after routing: in OpenROAD dcf3613 that is CTS losing a clock
 # gate's clock input (issue #9816, sky130 notes 9.2), a tool bug and not a routing result; PRE_CTS_TCL works around it.
+# An attempt that LibreLane stops before sign-off for any other reason gets the failed step and its first error in its
+# verdict (for example "OpenROAD.CTS failed: [DPL-0036] Detailed placement failed.": a legalisation that fails is a
+# density result, and the ladder tries the next, sparser utilisation).
 # An attempt that fails on hold alone (in LibreLane's metrics, or in the own sign-off with exit status 3) is repeated
 # at the same utilisation with PL_RESIZER_HOLD_SLACK_MARGIN raised by HOLD_MARGIN_STEP (tag u<U>_hold<margin>), up to
 # HOLD_MARGIN_MAX; a sparser utilisation does not fix hold (sky130 notes 5.1). Hold still failing at the limit stops
@@ -163,6 +166,11 @@ for U in $UTILS; do
       VERDICT="stopped by the watchdog: $STOPPED"
     else
       VERDICT=$(check "$RUN")
+      if [[ "$VERDICT" == "no final metrics"* ]]; then     # name the failed step and its first error
+        FAILED=$(grep -m1 -aoE '[A-Z][A-Za-z]+\.[A-Za-z]+ failed' "$LOG" || true)
+        ERR=$(head -n 1 "$RUN/error.log" 2> /dev/null | tr -d '\t' | cut -c1-120 || true)
+        [[ -z "$FAILED$ERR" ]] || VERDICT="$VERDICT: $FAILED${FAILED:+${ERR:+: }}$ERR"
+      fi
       CRASH=$(grep -m1 -aoE 'Signal (4|6|7|8|11) received|Segmentation fault|Illegal instruction|stack smashing detected|Bus error' "$LOG" || true)
       if [[ "$VERDICT" != pass && -n "$CRASH" ]]; then
         VERDICT="crashed ($CRASH): not a routability result, ladder stopped; rerun this utilisation"; CRASHED=$U
