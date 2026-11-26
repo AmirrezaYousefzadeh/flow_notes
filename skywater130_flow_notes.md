@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.20, last updated 2026-11-26.** The full history is in "Version history" at the end.
+**Version 6.21, last updated 2026-11-26.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130 on this machine. It is written for engineers
 and AI agents. Everything here was learned the hard way, in several research designs measured on this machine:
@@ -816,6 +816,16 @@ the old 0.04 ns slew limit.
   outputs' own slew (0.5–0.9 ns) violates it; do not gate on max-slew at the data outputs with old views. The
   **clock pin** limit (0.35 ns) is different: a slew of 1.2 ns, or 1.5–2.0 ns when a `dlclkp_2` drives the macro clock
   directly, is a real violation. Buffer the macro clock.
+  - **The macro measures slew from 10 to 90 % of the swing, `sky130_fd_sc_hd` from 20 to 80 %.** OpenSTA reports
+    and checks a pin's slew in the thresholds of that pin's library, so it multiplies a cell's slew by 4/3 at a macro
+    pin (`thresholdAdjust` in its delay calculator). Do not compare slews of macro pins and cell pins directly. The
+    0.351 ns limit is the last point of the macro's tables, 0.263 ns in the cells' terms: beyond it the macro's
+    timing and clock-pin energy are extrapolated.
+  - **At ss no `sky130_fd_sc_hd` cell meets it on the clock pin**, which loads 0.29 pF. The fastest is `clkinv_16`:
+    0.30 and 0.32 ns (rise, fall) at `ss_100C_1v60` in the cells' terms, 0.40 and 0.43 ns in the macro's. On one
+    layout (2026-11-26), a `clkinv_4` and a `clkinv_16` after the clock gate met the limit at tt and ff (0.27 and
+    0.21 ns at the pin) and gave 0.43 ns at ss (0.45 ns with maximum parasitics), against 1.15, 0.85 and 1.83 ns
+    with the gate alone. Drive the pin that way, and state the remaining excess at ss with the result.
 - **Corners.** Liberties exist for tt 1.8 V 25 °C, ss 1.6 V 100 °C and ff 1.95 V −40 °C only; at any other corner
   (for example `ss_n40C_1v28`, `tt_100C`) the macro becomes a black box.
 - **Leakage:** 2.34 µW per instance at tt, however few words are used. A read costs about 15 pJ, a write about 10 pJ,
@@ -1029,3 +1039,4 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 | 6.18 | 2026-11-14 | from the inbox, reproduced: OSS CAD Suite's Yosys 0.70+219 hangs in `abc` without a terminal when `TMPDIR` has 36+ characters (Yosys #6448, fixed upstream after our build); `COLUMNS=1000`; `YOSYS_MAX_THREADS` (4, 1) |
 | 6.19 | 2026-11-22 | from the inbox, measured: remedy A (drive-1 cells in synthesis) is a rule, with `tools/sky130_hd_no_synth_drive1.cells` (owner's decision; 1.1, 5.1, checklist 10); on the reference set −0.2 to −3.7 % power, and a detoured clock net broke hold by 2.9 ns on the latch core (5.3); LibreLane's SDC applies the clock uncertainty to hold too, and where hold delay cells sit matters (6.1); `CTS_ROOT_BUFFER` `clkbuf_4` measured: −6.7 % power, a hold retry, not a rule (5.1); a `Signal 11` crash with CPU 0 fenced (5.3) |
 | 6.20 | 2026-11-26 | from the inbox, tested: SRAM22 pins all on one edge, facing away from the cells in `macro_config.py`'s column (a facing floorplan −9.3 % dynamic power on the probe); padding 2 failed legalisation in a macro-on-top floorplan and is not needed (5.5); large constant tables read every cycle need 25 % or less (5.1); `harden_ladder.sh` names the failed step and error of an attempt stopped before sign-off (5.3) |
+| 6.21 | 2026-11-26 | from the inbox, checked: the SRAM22 liberty measures slew 10–90 %, the cells 20–80 %; OpenSTA scales by 4/3 at macro pins; the 0.351 ns limit is the end of the macro's tables and cannot be met on the clock pin at ss with any `sky130_fd_sc_hd` cell; an inverter pair meets it at tt and ff (9.1) |
