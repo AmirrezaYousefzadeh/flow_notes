@@ -1,9 +1,9 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.21, last updated 2026-11-26.** The full history is in "Version history" at the end.
+**Version 6.22, last updated 2026-11-29.** The full history is in "Version history" at the end.
 
-Read this before you synthesise, harden or measure anything on sky130 on this machine. It is written for engineers
-and AI agents. Everything here was learned the hard way, in several research designs measured on this machine:
+Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
+Everything here was learned the hard way, in several research designs measured on the reference installation:
 real-time neural decoders with latch, register-file and SRAM memories, a RISC-V SoC with SRAM macros, and adder-tree
 SNN cores. Most of the problems below fail **silently**: the flow runs to the end and prints a plausible number that
 is wrong. Section 10 is the checklist every measurement must pass. ASAP7 has its own notes: `ASAP7_flow_notes.md` in
@@ -22,22 +22,22 @@ These notes are for **measuring** power, energy, area and timing. They do not de
   say so with the numbers; if you tape out, apply them (section 12).
 
 **Announcements.** Changes that every user must act on (new default tool or PDK versions, changed rules) are
-broadcast in `/media/amir/flow_notes/ANNOUNCEMENTS.md`. Read it at the start of every measurement campaign. Keeping
+broadcast in `ANNOUNCEMENTS.md` (in this repository). Read it at the start of every measurement campaign. Keeping
 your project in step with the notes and the announcements is your responsibility.
 
-**How this file is kept current.** Only the maintainer (the general agent of `/media/amir`) edits the files in
-`flow_notes`. Do not edit them. When you find a new pitfall, a mistake here, a better fix or a measured effect, leave
-a note in `/media/amir/flow_notes/inbox/` (one file per finding; see the inbox README). The maintainer reads the
+**How this file is kept current.** Only the maintainer edits the files in `flow_notes`. Do not edit them. When you
+find a new pitfall, a mistake here, a better fix or a measured effect, leave a note in `inbox/` on the reference
+installation (one file per finding; see the inbox README), or open a GitHub issue. The maintainer reads the
 inbox, updates the notes (version bump, history row), announces what others must act on, and deletes the note.
 
 **Is my copy current?** Record the version you read in your project's notes. At the start of the next session,
 compare it with the line under the title. If the version has changed, read the history rows since your version.
 
 **Upstream.** The tools and PDKs change quickly. The maintainer reviews upstream every month (`UPSTREAM.md`) and
-updates these rules when upstream fixes a bug that one of them works around. Do not install or upgrade tools or PDKs
-yourself.
+updates these rules when upstream fixes a bug that one of them works around. On the reference installation, do not
+install or upgrade tools or PDKs yourself.
 
-**Start here.** New on this machine: sections 0 (the shared queue), 1 (versions and paths) and 2 (reference tools).
+**Start here.** New here: sections 0 (working on a shared machine), 1 (versions and paths) and 2 (reference tools).
 Before every measurement: the table below, then the checklist in section 10.
 
 **The silent errors, at a glance.** Each of these produced a plausible but wrong number here.
@@ -62,7 +62,7 @@ Before every measurement: the table below, then the checklist in section 10.
 | weak fanout buffers: delay cells (LibreLane without rule B), unsized `buf_1` (with it) | slow slews: logic +21–31 % and clock tree +26–35 % power with delay cells; with `buf_1` twice the slew violations, power not measured; LibreLane only warns | 1.1 |
 
 Contents:
-0. Ground rules on this machine
+0. Ground rules on a shared machine
 1. Tools and paths
 2. Reference tools
 3. RTL rules for a design you want to measure
@@ -78,16 +78,17 @@ Contents:
 
 ---
 
-## 0. Ground rules on this machine
+## 0. Ground rules on a shared machine
 
-The workstation (24 cores, 62 GB RAM, one RTX 4060 Ti with 8 GB) is shared with other users and other projects.
+The reference installation is one workstation (24 cores, 62 GB RAM, one GPU with 8 GB) shared by several people and
+projects at once. These are its rules; on any shared machine similar rules are wise.
 
-- **Every heavy job goes through the shared queue `jobq`** (`/media/amir/.jobq/jobq.py`, guide in
-  `/media/amir/.jobq/AGENTS.md`). "Heavy" means longer than a few minutes, more than about 2 GB of RAM, more than 2
-  threads, or the GPU. Never start such a job with `&` or `nohup`.
+- **Every heavy job goes through a shared job queue.** On the reference installation that is `jobq`
+  (`/media/amir/.jobq/jobq.py`, guide in `/media/amir/.jobq/AGENTS.md`). "Heavy" means longer than a few minutes,
+  more than about 2 GB of RAM, more than 2 threads, or the GPU. Never start such a job with `&` or `nohup`.
   - `jobq add --name N --threads T --mem <peak GB> --time <45m|6h|2d> [--gpu MB] [--stall-min N] -- 'command'`; then
-    `jobq status | log N | wait N | cancel N`. Use `--high` only when the owner asks for it. The memory rules and
-    the scheduling are in `AGENTS.md`; read it, they change.
+    `jobq status | log N | wait N | cancel N`. Use `--high` only when the machine's owner asks for it. The memory
+    rules and the scheduling are in `AGENTS.md`; read it, they change.
   - **Declare a realistic peak memory and always a `--time`** (from an earlier or smaller run, rounded up): both decide
     when the job can start.
   - **Your job may be frozen.** When free memory runs low, the queue freezes a whole job (it stops where it is and its
@@ -99,13 +100,14 @@ The workstation (24 cores, 62 GB RAM, one RTX 4060 Ti with 8 GB) is shared with 
   - The queue runs jobs at `nice 19`, idle I/O priority and the lowest CPU weight, and its watchdog kills leftover
     processes and stalled jobs. Do not pin or widen the CPU set (`taskset`, `numactl`): jobs inherit the queue's CPU
     set, which leaves out a faulty core.
-  - **A crash before 2026-10-29 14:23 is suspect.** Until then CPU 0 of this machine was faulty: OpenROAD, OpenSTA,
+  - **A tool that crashes at random on the same input may be a faulty core.** On the reference installation a crash
+    before 2026-10-29 14:23 is suspect: until then its CPU 0 was faulty: OpenROAD, OpenSTA,
     gcc and other programs crashed at random (signals 11, 6 "stack smashing" and 4 "illegal instruction", often in
     `sta::Network::visitConnectedPins`), and the same input passed on any other core (a CTS step: 4 of 4 crashes on
     CPU 0, 0 of 16 elsewhere). Runs that finished gave byte-identical databases, so no wrong numbers were found, only
-    crashes. Since then the system keeps every process off CPU 0. Rerun a crash from before that time before you call
-    it a tool bug, and never pin a job to CPU 0 (`taskset -c 0` still reaches it).
-  - If the daemon is down, tell the owner; do not start jobs outside the queue. Never cancel other people's jobs.
+    crashes. Since then the system keeps every process off that core. Rerun a crash from before that time before you
+    call it a tool bug, and never pin a job to CPU 0 there (`taskset -c 0` still reaches it).
+  - If the queue's daemon is down, tell the machine's owner; do not start jobs outside the queue. Never cancel other people's jobs.
 - **Memory figures for declaring `--mem`.**
   - Icarus compilation of a 100 000-cell SDF-annotated netlist: about 10 GB. Six at once triggered the out-of-memory
     killer, which killed a compilation and system processes of other users.
@@ -114,7 +116,7 @@ The workstation (24 cores, 62 GB RAM, one RTX 4060 Ti with 8 GB) is shared with 
   - OpenROAD repair at a low-voltage corner: 40–45 GB (section 5.7).
   - Gate-level simulation and power of a 34 000-cell core in 4 parallel slices: 22 GB, 58 min.
 - **Nix builds run outside the queue.** A `nix develop` that has to compile tools runs in the Nix daemon, not in your
-  job; the daemon is capped at 2 builds × 4 cores. Tool installation is the maintainer's job.
+  job; the daemon is capped at 2 builds × 4 cores. On the reference installation, tool installation is the maintainer's job.
 - **Never edit a running bash script in place.** Bash reads scripts incrementally, so editing one mid-run corrupts
   the run. Write a new file and `mv` it over the old one.
 - **LibreLane runs under `nix develop` with many child processes.** If you must stop one, signal its process group
@@ -124,12 +126,13 @@ The workstation (24 cores, 62 GB RAM, one RTX 4060 Ti with 8 GB) is shared with 
     IDs first, then signal them by number.
   - A deletion through a shell variable (`rm -rf $DIR/...`) is blocked by the safety check; write `"${DIR:?}"`.
   - Never send a simulator's or tool's stderr to `/dev/null`: it hides compile errors.
-- **Ask before decisions.** The owner wants design choices, rule choices and anything destructive discussed first.
+- **Ask before decisions.** Discuss design choices, rule choices and anything destructive with the person you work
+  for first.
 
 ## 1. Tools and paths
 
-These are the installed default versions (since 2026-10-24, validated on the reference design in
-`validation/`). `ANNOUNCEMENTS.md` says when they change.
+These are the default versions of the reference installation (since 2026-10-24, validated on the reference designs
+in `validation/`), with its paths: elsewhere, substitute your own. `ANNOUNCEMENTS.md` says when they change.
 
 | what | where / version | how to call |
 |---|---|---|
@@ -142,7 +145,7 @@ These are the installed default versions (since 2026-10-24, validated on the ref
 | other PDKs | `/media/pdk`: gf180mcuA–D, ihp-sg13g2, asap7, nangate45 | |
 | OpenROAD-flow-scripts (ASAP7) | see the ASAP7 notes | |
 | Icarus models with SDF paths for other PDKs | `/media/pdk/icarus_sdf_models/` | see section 9.3 before trusting them |
-| reference tools | `/media/amir/flow_notes/tools/` (section 2) | |
+| reference tools | `tools/` in this repository (section 2) | |
 | shared job queue | `/media/amir/.jobq` (guide for agents: `AGENTS.md`) | `jobq`, section 0 |
 
 **Previous versions, kept for reproducing earlier numbers** (do not start new work with them):
@@ -159,8 +162,8 @@ These are the installed default versions (since 2026-10-24, validated on the ref
   directory (`oss-cad-suite-2026-10-24`, `librelane-3.0.16`), and its scripts check `iverilog -V` and the PDK's
   `$PDK_ROOT/sky130A/SOURCES` against the pinned build and warn or stop on a mismatch (which also catches a mix of
   OpenLane 2 with the new PDK).
-Folders that were moved keep absolute symlinks to old locations, and many scripts still name
-`/home/yousefzadeha/workspace/...`, which no longer exists. Check links with `find -xtype l` and grep for the old
+Folders that were moved keep absolute symlinks to old locations, and old scripts may still name a home-directory
+workspace that no longer exists. Check links with `find -xtype l` and grep for the old
 path: a broken link to a liberty file makes a macro silently disappear from the power analysis.
 
 **1.1 Moving from OpenLane 2 to LibreLane.** What changed, with the section that has the rule:
@@ -176,7 +179,7 @@ path: a broken link to a liberty file makes a macro silently disappear from the 
 - **Changed defaults:** a second antenna repair after detailed routing (`DRT_ANTENNA_REPAIR_ITERS: 3`; 5.1), a clock
   non-default routing rule (`CTS_APPLY_NDR: half`; 5.1), timing-driven placement off (`PL_TIMING_DRIVEN: false`).
   Turning timing-driven placement on made OpenROAD `dcf3613` crash (segmentation fault in
-  `rsz::Rebuffer::fullyRebuffer`) in global placement on one design, on 2026-10-27 while CPU 0 was faulty (section
+  `rsz::Rebuffer::fullyRebuffer`) in global placement on one design, on 2026-10-27 while a core of the machine was faulty (section
   0), with the crash site typical of that core: probably not a tool bug; not retried since.
 - **The numbers move.** On the reference design (validation, 2026-10-24): 14 % more cells and 32 % more cell area, a
   larger root clock tree (10 instead of 4 buffers), dynamic power +25 %, total power +0.9 % (an SRAM-leakage-dominated
@@ -271,13 +274,13 @@ path: a broken link to a liberty file makes a macro silently disappear from the 
 
 ## 2. Reference tools
 
-`/media/amir/flow_notes/tools/` holds maintained copies of the tools these notes refer to; `tools/README.md` lists
+`tools/` in this repository holds maintained copies of the tools these notes refer to; `tools/README.md` lists
 them. Copy them into your project and record the `flow_notes` commit you copied from (copies drift: two copies of
-the toggle counter on this machine already differ). `tools/reference_flow/` is the complete flow of the most
-thoroughly verified design on this machine (hardening, sign-off, gate-level simulation, power, one-session
+the toggle counter already differed). `tools/reference_flow/` is the complete flow of the most
+thoroughly verified design measured with these notes (hardening, sign-off, gate-level simulation, power, one-session
 measurement; it reproduces the same power to the last digit). It is a reference implementation to read and adapt,
 **not runnable as copied**: it expects that design's environment script (paths, thread count, no CPU pinning under
-`jobq`), SDC, testbench, macro views and submission parser, and its names come from that design. It runs on the
+a job queue), SDC, testbench, macro views and submission parser, and its names come from that design. It runs on the
 default versions (LibreLane 3.0.16), fails a measurement on any SDF annotation error or lost activity
 (`check_annotation.py`, 8.1) and records OpenSTA's group totals. Its configuration template keeps choices of that
 design that differ from 5.1 and 6.2: 0.5 ns hold margins, port buffers and input-port diodes, the PDK's synthesis
@@ -333,7 +336,7 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
 - **OSS CAD Suite's Yosys (0.70+219) hangs in `abc` without a terminal when `TMPDIR` has 36 or more characters.**
   No error: Yosys waits forever at 0 % CPU while ABC sits idle at its prompt (Yosys issue #6448; fixed upstream on
   2026-11-04 by PR #6451, after our build). Yosys spots the end of ABC's script by readline's echo of
-  `source <TMPDIR>/.../abc.script`. Without a terminal (`TERM` unset or `dumb`, as in agent shells and `jobq` jobs),
+  `source <TMPDIR>/.../abc.script`. Without a terminal (`TERM` unset or `dumb`, as in agent shells and queued jobs),
   readline assumes 80 columns and scrolls a longer line sideways instead of printing it, so the end never comes.
   Measured here: up to 35 characters passed; 36 to 159 hung, with one thread or the default, with or without
   `-dont_use`. Agent sessions may set `TMPDIR` to a long scratch path. Run this Yosys with `COLUMNS=1000` (or
@@ -379,7 +382,7 @@ corner you sign off at (6.2). LibreLane reports `design__instance__count__stdcel
 **5.3 Hardening policy and watchdog.** Detailed routing can run for days without converging: one hardening started by
 hand ran 2.8 days before anyone noticed.
 - **Never start a hardening by hand.** Run every hardening, one-off experiments included, through a script under
-  `jobq` with the routing watchdog active.
+  the job queue (section 0) with the routing watchdog active.
 - **Watchdog:** stop the run when the violation count stays high (more than 500 000 after 3 iterations, 20 000 after
   6, 3 000 after 10), when no iteration finishes for 12 h, or after 36 h in total. **Do not count time the job spent
   frozen by the queue** (section 0): the queue freezes the watchdog together with the router, so on resuming the
@@ -410,7 +413,7 @@ hand ran 2.8 days before anyone noticed.
 - **A crash is not a routing failure.** A ladder that treats any failed attempt as "did not route" steps down after a
   crash: one 40/30/20 % ladder ended "nothing converged" after 16 minutes of segmentation faults, and the core later
   routed at 40 %. Stop (or rerun the same utilisation) on a crash; step down only on a routing result. Crashes
-  happen with CPU 0 fenced too: `Signal 11` in `sta::CheckCapacitanceLimits::findLimit` during design repair on a
+  happen with the faulty core fenced too: `Signal 11` in `sta::CheckCapacitanceLimits::findLimit` during design repair on a
   233 000-cell core (2026-11-20), and an identical rerun passed.
 - **Never overwrite an accepted run by reusing its tag.** A resubmission with the same run tag deleted an accepted
   layout before it could be cancelled (LibreLane's `--overwrite`, or a script that clears the tag).
@@ -803,8 +806,8 @@ the old 0.04 ns slew limit.
   pins. The fixed views have both.
 - **Power grid.** `pdn_cfg_sram22.tcl` (`tools/reference_flow/`) must end with
   `add_pdn_connect -grid macro -layers "met2 met4"`, together with `PDN_MACRO_CONNECTIONS: <inst> VPWR VGND vdd vss`.
-  That gives zero power-grid violations. Without it, the macro's supply pins stay unconnected: other grid variants on
-  this machine (`met3 met4` + `met2 met3`) gave 268 000 and 547 000 violations, hidden by
+  That gives zero power-grid violations. Without it, the macro's supply pins stay unconnected: other grid variants
+  (`met3 met4` + `met2 met3`) gave 268 000 and 547 000 violations, hidden by
   `ERROR_ON_PDN_VIOLATIONS: false`. Power from OpenSTA is not affected, but the layouts fail 5.2.
 - **Put the timing liberties in `MACROS`, one per corner** (`*_tt_025C_1v80`, `*_ss_100C_1v60`, `*_ff_n40C_1v95`),
   so that paths through the macro are timed at every corner. With one liberty under `"*"`, every corner uses the
@@ -904,7 +907,7 @@ and `hvl` (1.1).
 | check | expect |
 |---|---|
 | `ANNOUNCEMENTS.md` read; tool and PDK versions as in section 1 or as announced | yes |
-| the job ran through `jobq` with a realistic `--mem` and a `--time` | yes |
+| on a shared machine: the job ran through the job queue with a realistic `--mem` and a `--time` | yes |
 | escaped names (`\` with `.` or `/`) in the synthesis netlist | 0, or renaming (5.4) planned |
 | `SDF ERROR` / `Unable to match ModPath` lines in the simulator log | 0, and the run fails otherwise |
 | `spef line N, net/instance ... not found` in every OpenSTA log (sign-off and power) | 0 |
@@ -979,7 +982,7 @@ and `hvl` (1.1).
 ## 12. Not covered: tapeout
 
 These notes describe a measurement flow. A tapeout on a ChipFoundry shuttle needs, at least, the following, and none
-of it is set up or verified on this machine yet:
+of it is set up or verified on the reference installation yet:
 - the full LibreLane flow, not only up to `STAPostPNR` (Magic and KLayout streamout, DRC, LVS), and the shuttle's `cf`
   tools
   (`pip install cf-precheck`; `cf init`, `cf setup`, `cf gpio-config`, which is required before precheck);
@@ -1004,7 +1007,7 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 
 | version | date | change |
 |---|---|---|
-| 1.0 | 2026-10-24 | first version, from the most thoroughly verified flow on this machine plus audits of the others |
+| 1.0 | 2026-10-24 | first version, from the most thoroughly verified flow of the reference installation plus audits of the others |
 | 1.1 | 2026-10-24 | 8.2: stopping clock propagation at the clock gates is wrong (combinational power disappears with toggle-count activities) |
 | 2.0 | 2026-10-24 | section 0 rewritten: all heavy jobs go through the shared `jobq` queue. Corrected SRAM22 clock-pin conditions, clock duty and combinational-share ranges, hold-buffer counts, memory figures. New: low-voltage corners, measurement-only settings, decaps and endcaps, `sky130_fd_sc_ms` without leakage, clock-gate fan-out and SRAM clock slew, Icarus capacity and Verilator, pin/net activity order, register initialisation, five checklist lines |
 | 2.1 | 2026-10-24 | rules checked against tool sources, documentation and issue trackers; sources added; version-specific behaviour of OpenSTA and Icarus; SRAM22 slew limit fixed upstream; 8.8 what a power number must state; precheck contents |
@@ -1013,7 +1016,7 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 | 5.0 | 2026-10-24 | **new default versions** (section 1): LibreLane 3.0.16 with open_pdks `8afc834`, OSS CAD Suite 2026-10-24; OpenLane 2 kept for earlier numbers, never with the new PDK; validation results |
 | 5.1 | 2026-10-24 | header: which rules are correctness (always) and which are silicon robustness (optional when not taping out); 5.1: default hold margins for measurement-only projects instead of a 0.5 ns overfix |
 | 5.2 | 2026-10-25 | from the inbox: timing derating was off in every OpenLane 2 run on sky130 (6.1); OpenSTA 2.7 reads SPEF with escaped names (5.4, checked); `check_annotation.py` fails a run on lost activities (8.1, section 10); pin versions in scripts (1); reference flow now on the default versions (2) |
-| 5.3 | 2026-10-25 | the queue's guide for agents is now `/media/amir/.jobq/AGENTS.md` (section 0) |
+| 5.3 | 2026-10-25 | the queue's guide for agents moved (section 0) |
 | 5.4 | 2026-10-28 | from the inbox: hardening policy and `tools/harden_ladder.sh` (5.3); routability can drop with LibreLane, `PL_TIMING_DRIVEN` (1, 5.7); unmapped-cell check with kept parametrised modules (1); `CTS_APPLY_NDR: none` and zero setup margins for latch memories (5.1); exception names in LibreLane and ORFS (6.1); sanitiser drops zero-filled conditional repeats (7.1); Verilator VCD scope and an annotated-pin check (7.4, 10) |
 | 5.5 | 2026-10-29 | from the inbox: LibreLane's antenna repair after detailed routing (`DRT_ANTENNA_REPAIR_ITERS: 0`, 5.1); watchdogs must not count time frozen by the queue (5.3); section 0 follows the queue's current rules (`--time`, freezing, CPU set) |
 | 5.6 | 2026-10-29 | from the inbox: `check_annotation.py` no longer fails a decap-free refill with reused toggles (supply pins of renamed fill), 5.1, 8.1 |
@@ -1040,3 +1043,4 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 | 6.19 | 2026-11-22 | from the inbox, measured: remedy A (drive-1 cells in synthesis) is a rule, with `tools/sky130_hd_no_synth_drive1.cells` (owner's decision; 1.1, 5.1, checklist 10); on the reference set −0.2 to −3.7 % power, and a detoured clock net broke hold by 2.9 ns on the latch core (5.3); LibreLane's SDC applies the clock uncertainty to hold too, and where hold delay cells sit matters (6.1); `CTS_ROOT_BUFFER` `clkbuf_4` measured: −6.7 % power, a hold retry, not a rule (5.1); a `Signal 11` crash with CPU 0 fenced (5.3) |
 | 6.20 | 2026-11-26 | from the inbox, tested: SRAM22 pins all on one edge, facing away from the cells in `macro_config.py`'s column (a facing floorplan −9.3 % dynamic power on the probe); padding 2 failed legalisation in a macro-on-top floorplan and is not needed (5.5); large constant tables read every cycle need 25 % or less (5.1); `harden_ladder.sh` names the failed step and error of an attempt stopped before sign-off (5.3) |
 | 6.21 | 2026-11-26 | from the inbox, checked: the SRAM22 liberty measures slew 10–90 %, the cells 20–80 %; OpenSTA scales by 4/3 at macro pins; the 0.351 ns limit is the end of the macro's tables and cannot be met on the clock pin at ss with any `sky130_fd_sc_hd` cell; an inverter pair meets it at tt and ff (9.1) |
+| 6.22 | 2026-11-29 | the repository is public: the notes no longer speak of "this machine"; paths and the job queue are those of the reference installation (README); findings go to `inbox/` there, or to a GitHub issue (header, 0, 1, 2) |

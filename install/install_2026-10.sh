@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Tool and PDK update of 2026-10 (approved by the owner on 2026-10-24: install, validate, then make the new versions
+# Tool and PDK update of 2026-10 on the reference installation (approved by the owner on 2026-10-24: install, validate, then make the new versions
 # the defaults; the old versions stay installed for reproducing published numbers).
 # Note: the librelane step needs the FOSSi Nix cache (root: /etc/nix/nix.custom.conf), otherwise Nix compiles
-# every tool from source in the daemon, outside jobq, with all cores.
+# every tool from source in the daemon, outside the job queue, with all cores.
 # Usage: install_2026-10.sh <step>   steps: librelane | pdk | osscad | sram22 | orfs | switch
-# Each step is submitted separately through jobq.
+# Each step is submitted separately through the job queue (jobq).
 set -euo pipefail
 T=/media/hardware_design_tools
 P=/media/pdk

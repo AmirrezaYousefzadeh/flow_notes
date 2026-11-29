@@ -2,3 +2,6 @@ maintenance/logs/
 validation/neat_ref/
 validation/work_*/
 __pycache__/
+# inbox notes are local to the reference installation; only the README is tracked
+inbox/*
+!inbox/README.md

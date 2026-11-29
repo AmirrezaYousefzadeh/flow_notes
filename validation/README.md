@@ -20,7 +20,7 @@ commit, source of every file and every change) and `design.sh` (the contract of 
 the hardening ladder, a 9-corner own sign-off, bit-exact gate-level simulation, OpenSTA per-pin power with the
 corrections; ORFS at TT for ASAP7.
 
-**Run:** `flow/validate.sh <label>` (one `jobq` job per design, work in `work_<label>/`, not in git), then
+**Run:** `flow/validate.sh <label>` (one job per design in the job queue, `jobq` on the reference installation; work in `work_<label>/`, not in git), then
 `flow/compare.py work_<label> results/<stored set>`; store an accepted set with `--store` into `results/<set>/`.
 Budget, with 4 threads per design: the SRAM22 design a few minutes, the ASAP7 core about 15 min, the latch core 40 to
 90 min per attempt (about 4 h since remedy A, with two hold retries), the adder-tree core about 2 h; longer when the
@@ -28,7 +28,7 @@ machine is busy.
 The output load is the PDK's default (`OUTPUT_CAP_LOAD` 33.442 fF, recorded in each `harden.json`), with no port
 buffers (sky130 5.1).
 
-**The latch core was replaced on 2026-11-03.** The first set had BCI's 64-neuron core `lmem2g` (50 688 latches,
+**The latch core was replaced on 2026-11-03.** The first set had the source project's 64-neuron core `lmem2g` (50 688 latches,
 ~158 k cells; still in git at commit `37c170b`). With LibreLane and the default clock NDR it did not route: at 30 %
 detailed routing stopped after 27 h at 209 796 violations (7 iterations), at 20 % global routing was still running
 after 36 h; the global router had dropped the NDR on 725 clock nets "to reduce congestion" (`GRT-0273`). OpenLane 2
@@ -59,7 +59,7 @@ entry of 2026-11-20 (label `fixlk`): remedy A is a sky130 setting.
 | `snn2_d` | 30 % | 36 688 | 0 | +0.118 ns | 0.374 µW | 103 min |
 | `min32_asap7` | 60 % | 16 667 | (ORFS) | +0.044 ns (TT) | 0.564 µW | 14 min |
 
-Cells exclude tap cells. The powers include leakage and the root-clock correction. Run times are for one `jobq` job
+Cells exclude tap cells. The powers include leakage and the root-clock correction. Run times are for one queued job
 each, with 4 threads, once the job had started.
 
 What remedy A changed against `results/2026-11-20_defaults` (the same tools otherwise):

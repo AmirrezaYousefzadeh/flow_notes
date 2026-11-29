@@ -1,4 +1,4 @@
-origin: BCI_paper (archived in /media/amir/Arxive/BCI_paper), commit cc819ec (2026-10-13); made 2026-11-03 as a smaller
+origin: a BMI decoder project's repository, commit cc819ec (2026-10-13); made 2026-11-03 as a smaller
 replacement for the lmem2g validation design (the 64-neuron latch core, which did not route with LibreLane: 30 %
 stopped after 27 h at 209 796 violations, 20 % still in global routing after 36 h; the owner agreed to a smaller core;
 lmem2g's files are in git at commit 37c170b, validation/designs/lmem2g).

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Harden a design with LibreLane under the hardening policy of the sky130 notes (section 5.3): utilisations tried from
 # dense to sparse, every attempt watched by the routing watchdog and stopped by its process group, the first attempt
-# that passes the acceptance checks accepted, every attempt logged. Submit it through jobq; never harden by hand.
+# that passes the acceptance checks accepted, every attempt logged. Submit it through a job queue (jobq on the reference installation); never harden by hand.
 #
 # Usage: harden_ladder.sh <config.yaml|json> <work dir> "<utilisations, dense to sparse, e.g. 50 40 30 20>"
 # Result: <work dir>/runs/accepted -> the accepted run (absent if none passed), <work dir>/ladder.json (all attempts),
@@ -40,7 +40,7 @@
 #   watchdog: WD_VIOL3 [500000] after 3 routing iterations, WD_VIOL6 [20000] after 6, WD_VIOL10 [3000] after 10,
 #             WD_IDLE_H [12] hours without a finished iteration, WD_MAX_H [36] hours for any attempt;
 #             WD_POLL_S [60]: seconds between its checks
-#   JOBQ_THREADS (set by jobq): routing threads (DRT_THREADS) and LibreLane's worker limit (-j; also caps the parallel
+#   JOBQ_THREADS (set by jobq on the reference installation; default 4): routing threads (DRT_THREADS) and LibreLane's worker limit (-j; also caps the parallel
 #   STA and RCX corners, whose STA_THREADS default would otherwise be every core)
 #   PYTHONHASHSEED [0]: fixed, because LibreLane hands OpenROAD its excluded-cell list in the order of a Python set,
 #   which moves OpenROAD's heap addresses, and OpenROAD dcf3613 breaks some ties by address; with Python's hash

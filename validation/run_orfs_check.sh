@@ -5,7 +5,7 @@ set -euo pipefail
 source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
 VT=${1:?RVT|SRAM}
 O=/media/pdk/OpenROAD-flow-scripts-ef2cb37
-W=/media/amir/flow_notes/validation/work_orfs_$VT
+W="$(cd "$(dirname "$0")" && pwd)/work_orfs_$VT"
 mkdir -p "$W"
 export QT_QPA_PLATFORM=offscreen
 nix --extra-experimental-features "nix-command flakes" develop --accept-flake-config \

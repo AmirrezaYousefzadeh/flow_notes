@@ -1,4 +1,4 @@
-# Validation design 4 (ASAP7, SRAM-Vt): BCI_paper's bmi_snn_min32, the hardwired variant of the parallel event-driven
+# Validation design 4 (ASAP7, SRAM-Vt): a decoder project's bmi_snn_min32, the hardwired variant of the parallel event-driven
 # SNN decoder (96 inputs -> 32 LIF -> 2 outputs, 16-bit membranes, weights as a constant ROM inlined into the RTL), with
 # its root and write clock gates instantiated as ICGx1_ASAP7_75t_SRAM; 24 683 instances in the project's run (taps included).
 # Sourced by ../../flow/*.sh, with D (this directory) and, for the simulation, OUT (the output directory) set.

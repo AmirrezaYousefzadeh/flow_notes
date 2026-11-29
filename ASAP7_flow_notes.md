@@ -1,9 +1,9 @@
 # ASAP7 flow notes: synthesis, place and route with ORFS, gate-level simulation and power
 
-**Version 5.3, last updated 2026-11-20.** The full history is in "Version history" at the end.
+**Version 5.4, last updated 2026-11-29.** The full history is in "Version history" at the end.
 
-Read this before you synthesise, place and route or measure anything on ASAP7 (the predictive 7 nm library) on this
-machine. It is written for engineers and AI agents. It collects what was learned measuring several neural-network
+Read this before you synthesise, place and route or measure anything on ASAP7 (the predictive 7 nm library). It is
+written for engineers and AI agents. It collects what was learned measuring several neural-network
 cores on ASAP7 (small decoders of 10–20 k cells and latch-memory cores of up to 1.3 M instances, September–October
 2026), plus an audit and a check against upstream sources. It is the sibling of `skywater130_flow_notes.md` in this
 folder. The general method is described there and is not repeated here: shared-machine rules, escaped-name renaming,
@@ -12,12 +12,12 @@ below fail **silently**: the flow runs to the end and prints a plausible number 
 checklist every measurement must pass.
 
 **Announcements.** Changes that every user must act on (new default tool or PDK versions, changed rules) are
-broadcast in `/media/amir/flow_notes/ANNOUNCEMENTS.md`. Read it at the start of every measurement campaign. Keeping
+broadcast in `ANNOUNCEMENTS.md` (in this repository). Read it at the start of every measurement campaign. Keeping
 your project in step with the notes and the announcements is your responsibility.
 
-**How this file is kept current.** Only the maintainer (the general agent of `/media/amir`) edits the files in
-`flow_notes`. Do not edit them. When you find a new pitfall, a mistake here, a better fix or a measured effect, leave
-a note in `/media/amir/flow_notes/inbox/` (one file per finding; see the inbox README). The maintainer reads the
+**How this file is kept current.** Only the maintainer edits the files in `flow_notes`. Do not edit them. When you
+find a new pitfall, a mistake here, a better fix or a measured effect, leave a note in `inbox/` on the reference
+installation (one file per finding; see the inbox README), or open a GitHub issue. The maintainer reads the
 inbox, updates the notes (version bump, history row), announces what others must act on, and deletes the note.
 
 **Is my copy current?** Record the version you read in your project's notes. At the start of the next session,
@@ -48,7 +48,7 @@ checklist in section 11.
 | power with the flow's liberties (output pins in the leakage conditions) | leakage 16–37 % too low, the lower the more the design toggles | 9.5 |
 
 Contents:
-0. Ground rules on this machine
+0. Ground rules on a shared machine
 1. Tools and paths
 2. Reference tools
 3. Library flavours, corners and units
@@ -65,13 +65,13 @@ Contents:
 
 ---
 
-## 0. Ground rules on this machine
+## 0. Ground rules on a shared machine
 
-All of section 0 of the sky130 notes applies, in particular: every heavy job through the shared queue `jobq`
-(`/media/amir/.jobq/AGENTS.md`), realistic `--mem`, never edit a running script. In addition, for ASAP7:
+All of section 0 of the sky130 notes applies, in particular: every heavy job through the shared job queue (`jobq` on
+the reference installation), realistic `--mem`, never edit a running script. In addition, for ASAP7:
 
 - **ORFS uses every core unless told otherwise.** `NUM_CORES` defaults to `nproc`, every CPU the job may use: one run
-  without it routed at about 520 % CPU. Always pass `NUM_CORES=$JOBQ_THREADS`.
+  without it routed at about 520 % CPU. Always pass `NUM_CORES` (under `jobq`: `$JOBQ_THREADS`).
 - **Declare realistic memory.** Detailed routing of a 1.3 M-instance latch core peaked at 32.5 GB (section 10); a
   400 k-instance core was OOM-killed at 19 GB.
 - **One driver per ORFS design directory.** Two scripts running `make` on the same design, or a script edited while
@@ -82,8 +82,8 @@ All of section 0 of the sky130 notes applies, in particular: every heavy job thr
 
 ## 1. Tools and paths
 
-These are the installed default versions (since 2026-10-24, validated with ORFS's `gcd` example in RVT and SRAM-Vt
-at TT, `validation/`). `ANNOUNCEMENTS.md` says when they change.
+These are the default versions of the reference installation, with its paths (since 2026-10-24, validated with ORFS's
+`gcd` example in RVT and SRAM-Vt at TT, `validation/`); elsewhere, substitute your own. `ANNOUNCEMENTS.md` says when they change.
 
 | what | where / version | how to call |
 |---|---|---|
@@ -124,12 +124,12 @@ nix ... develop --accept-flake-config /media/hardware_design_tools/librelane -c 
   asked for (this ORFS copies no liberties into `objects/`), and that the netlist has no cell of another flavour
   (`grep -c '_ASAP7_75t_R '` is 0 for SRAM-Vt). SRAM-Vt has NLDM liberties only (no `LIB_MODEL=CCS`) and no
   `CLUSTER_FLOPS`.
-- **Stale paths.** ORFS configs generated before October 2026 may point to `/home/yousefzadeha/workspace/...`, which
+- **Stale paths.** ORFS configs generated before October 2026 may point to an old home-directory workspace, which
   no longer holds anything, and to the old checkout. Regenerate configs before rerunning anything.
 
 ## 2. Reference tools
 
-Maintained copies are in `/media/amir/flow_notes/tools/` (see its README). For ASAP7 in particular:
+Maintained copies are in `tools/` in this repository (see its README). For ASAP7 in particular:
 
 | tool | what it does | status |
 |---|---|---|
@@ -182,7 +182,7 @@ ratios (4.4×, 9.7×, 10.1× between neighbours) agree with the off-currents of 
 - **ORFS optimises at FF by default**, for historical reasons (a maintainer chose BC because of a problem reading the
   TT flip-flop library, ORFS issue #231); it is still the default upstream, so upstream ORFS QoR numbers are FF
   numbers too, while papers usually report TT 0.7 V 25 °C. `platforms/asap7/config.mk` has `export CORNER ?= BC`.
-  Runs on this machine that did not set `CORNER` were synthesised, repaired and clock-tree-built at FF while power was
+  Runs on the reference installation that did not set `CORNER` were synthesised, repaired and clock-tree-built at FF while power was
   taken at TT, and their documents wrongly said TT. Pass `CORNER=TC` to optimise at TT, or sign off yourself at the
   corner you report (section 7), and write the corner into the result file.
 - **The RVT `SIMPLE` FF liberty is mis-characterised**: `asap7sc7p5t_SIMPLE_RVT_FF_nldm_211120.lib.gz` says 0.7 V,
@@ -306,8 +306,8 @@ disconnected-pin check: run `tools/check_clock_gates.py` on `6_final.v` (or a ne
 - "stack smashing detected" (signal 6) in timing-driven global placement ("executing resizer for reweighting nets").
   The same crash in OpenLane was fixed by turning timing-driven placement off; the ORFS equivalent
   `GPL_TIMING_DRIVEN=0` (default 1) is untested (no upstream report found). The default OpenROAD also crashed in
-  timing-driven placement on a sky130 design (sky130 notes 1.1). **Probably the faulty CPU 0, not OpenROAD** (sky130
-  notes 0): five such crashes of large latch cores (signals 11, 6 and 4, about 80 s into the first timing-driven
+  timing-driven placement on a sky130 design (sky130 notes 1.1). **Probably the reference installation's faulty CPU 0, not
+  OpenROAD** (sky130 notes 0): five such crashes of large latch cores (signals 11, 6 and 4, about 80 s into the first timing-driven
   iteration) all fell between 2026-10-27 20:00 and 10-28 06:00, the same configuration placed before and after, and
   since the core was fenced off on 2026-10-29 five runs with timing-driven placement on had no crash.
 - Detailed routing out of memory: a 400 k-instance latch core at 19 GB, another core at 29.6 GB in the first
@@ -317,7 +317,7 @@ disconnected-pin check: run `tools/check_clock_gates.py` on `6_final.v` (or a ne
 
 **6.6 Watchdog.** A `pkill -f "DESIGN_NICKNAME=..."` matches nothing, because the nickname is in the config file, not
 on the command line. Find the `openroad` process IDs and kill those, or kill the process group started with `setsid`
-(under `jobq`, cancelling the job does this). The watchdog must not count time the job spent frozen by the queue
+(under a job queue, cancelling the job does this). The watchdog must not count time the job spent frozen by the queue
 (sky130 notes 5.3): ASAP7 runs last hours.
 
 **6.7 Acceptance.** Accept only when:
@@ -543,16 +543,17 @@ General questions that no measurement here has answered yet. Report answers thro
 
 | version | date | change |
 |---|---|---|
-| 1.0 | 2026-10-24 | first version, from the ASAP7 measurements on this machine and an audit of them |
-| 1.1 | 2026-10-24 | section 0: the shared `jobq` queue |
+| 1.0 | 2026-10-24 | first version, from the ASAP7 measurements on the reference installation and an audit of them |
+| 1.1 | 2026-10-24 | section 0: the shared job queue |
 | 1.2 | 2026-10-24 | 9.2: no clock-propagation stop; 8.1: net activities after pin activities |
 | 1.3 | 2026-10-24 | rules checked against upstream ORFS, issue trackers and papers; sources added. Corrected: adder-map error is a Yosys `extract_fa` bug; `REMOVE_ABC_BUFFERS`; `CTS_BUF_CELL` does nothing; hold repair stages; cause of the X in vendor SEQ models. New: mis-characterised RVT FF liberty, SRAM-Vt decap class, fakeram values, `QT_QPA_PLATFORM`, congestion levers |
 | 2.0 | 2026-10-24 | only the maintainer edits the notes; findings go to `inbox/` |
 | 3.0 | 2026-10-24 | the notes are general: no references to individual projects. Reference tools in `flow_notes/tools/`; open questions instead of per-project open issues (13); broadcast announcements in `ANNOUNCEMENTS.md` |
 | 4.0 | 2026-10-24 | **new default versions** (section 1): ORFS `ef2cb37` with the LibreLane binaries, SRAM-Vt via `ASAP7_USE_VT=SRAM`, corrected RVT FF liberty, hold slack reported; the SRAM-Vt patch notes of 1, 6.3 updated |
-| 4.1 | 2026-10-25 | the queue's guide for agents is now `/media/amir/.jobq/AGENTS.md` (section 0) |
+| 4.1 | 2026-10-25 | the queue's guide for agents moved (section 0) |
 | 4.2 | 2026-10-28 | from the inbox: `DETAILED_ROUTE_END_ITERATION` instead of `DETAILED_ROUTE_ARGS` (6.1); sanitiser fixed for the ICG rise delay and the time scale (8.1); ICGx2 model; glitch factor of a latch-memory core by function (8.3); fourth SPEF spelling for `legal_names.py` (9.4) |
 | 5.0 | 2026-10-30 | full review against the ORFS `ef2cb37` sources: start-here and silent-error table; history moved to the end. Corrected for this ORFS: the flavour check reads the logs (1, 11); `ROUTING_LAYER_ADJUSTMENT` is ignored on ASAP7, use `FASTROUTE_TCL` (6.5); `CTS_BUF_LIST` exists (6.4); `REMOVE_ABC_BUFFERS` deprecated (5); `EQUIVALENCE_CHECK` does not cover synthesis (5); routing rerun and congestion messages (6.5); no physical cells in `6_final.v` (8.1, 9.3); the SPEF `$` spelling (9.4); hold buffers are `BUFx2` (9.6). New: `-D OPENROAD_CLKGATE` or the gates become wires (4); never `SYNTH_MOCK_LARGE_MEMORIES` (5); 1 ps model copies with `sed` (8.1); OpenSTA 2.7 converts activities with the fastest clock (9.1); watchdogs and frozen jobs (6.6); ICG clock-pin power is state-dependent (9.6); SS numbers flagged (3.3) |
 | 5.1 | 2026-11-01 | monthly review. Upstream: a `SYNTH_KEEP_MODULES` name that matches nothing flattens the module silently in `ef2cb37` (5); ORFS #3034's fix covers an empty `DISPLAY` only (1). From the projects: own sign-off on the design SDC must propagate the clocks (7.1, 6.1); OpenSTA's Tcl slack commands return seconds (3.4); the timing-driven placement crashes were probably the faulty CPU 0 (6.5); runtime and memory of 570–590 k-instance cores, `6_report` near detailed routing's memory, swap measured (10); two open questions answered (13); three silent-error rows |
 | 5.2 | 2026-11-03 | CTS of OpenROAD `dcf3613` can leave a clock gate without its clock; check `6_final.v` with `check_clock_gates.py` (6.4, 11) |
 | 5.3 | 2026-11-20 | from the inbox, reproduced: OpenSTA loses the leakage of toggling ASAP7 cells (output pins in the leakage conditions, no `cell_leakage_power`): 16–37 % too low; leakage-corrected copies in `/media/pdk/asap7_power_libs_ef2cb37` (`tools/asap7_power_libs.py`) for power; 9.5 corrected (it had the direction reversed), pitfalls row, 1, 9.1, 11, 12 |
+| 5.4 | 2026-11-29 | the repository is public: the notes no longer speak of "this machine"; paths and the job queue are those of the reference installation (README); findings go to `inbox/` there, or to a GitHub issue (header, 0, 1, 2) |

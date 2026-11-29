@@ -3,19 +3,20 @@
 
 - liberties: upstream as is (timing), plus *_pwr.lib power copies without the vss internal/leakage groups
   (OpenSTA adds the tables of every related_pg_pin, which counts the energy twice);
-- LEF (OBS on met1 only) and GDS (prBoundary 235/4): NEAT's verified fixes, used only if upstream's LEF/GDS/Verilog
-  are unchanged from the version NEAT fixed (checked against the reference copy given);
-- simulation models: NEAT's functional, black-box and _tdout models.
-Usage: fix_sram22.py <upstream macro dir> <NEAT fixed macro dir> <reference old upstream macro dir> <out dir>
+- LEF (OBS on met1 only) and GDS (prBoundary 235/4): verified fixes from a design that used the macro (the fixed
+  macro dir), used only if upstream's LEF/GDS/Verilog are unchanged from the version those fixes were made for
+  (checked against the reference copy given);
+- simulation models: the fixed set's functional, black-box and _tdout models.
+Usage: fix_sram22.py <upstream macro dir> <fixed macro dir> <reference old upstream macro dir> <out dir>
 """
 import filecmp, re, shutil, sys
 from pathlib import Path
 
-up, neat, ref, out = map(Path, sys.argv[1:5])
+up, fixed, ref, out = map(Path, sys.argv[1:5])
 name = up.name
 for f in (f"{name}.gds.gz", f"{name}.lef", f"{name}.v"):
     if not filecmp.cmp(up / f, ref / f, shallow=False):
-        sys.exit(f"{f} changed upstream: NEAT's LEF/GDS fixes must be redone by hand")
+        sys.exit(f"{f} changed upstream: the LEF/GDS fixes must be redone by hand")
 out.mkdir(parents=True, exist_ok=True)
 
 def drop_vss_groups(text):
@@ -43,6 +44,6 @@ for lib in sorted(up.glob(f"{name}_*.lib")):
            "   OpenSTA adds the tables of every related_pg_pin (energy counted twice). Timing tables untouched. */\n" % lib.name)
     (out / lib.name.replace(".lib", "_pwr.lib")).write_text(hdr + pwr)
 for f in (f"{name}.lef", f"{name}.gds", f"{name}.v", f"{name}_tdout.v", f"{name}.bb.v"):
-    shutil.copy2(neat / f, out / f)
+    shutil.copy2(fixed / f, out / f)
 shutil.copy2(up / f"{name}.spice", out / f"{name}.spice")
 print("wrote", out)

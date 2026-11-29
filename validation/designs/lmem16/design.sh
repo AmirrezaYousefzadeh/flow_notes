@@ -1,4 +1,4 @@
-# Validation design 2 (sky130, latch-memory core): BCI_paper's latch-memory decoder bmi_snn_lmem2g with 16 instead of
+# Validation design 2 (sky130, latch-memory core): a decoder project's latch-memory core bmi_snn_lmem2g with 16 instead of
 # 64 hidden neurons (96 inputs -> 16 LIF -> 2 outputs): 12 672 weight bits in level-sensitive latches written row by
 # row through one dlclkp_1 per W1 row or W2 word (113), plus 4 dlclkp_4 (core, write, membrane and weight-row clocks);
 # the weights are loaded through the 32-bit write port before the measurement window. It replaces the 64-neuron core,

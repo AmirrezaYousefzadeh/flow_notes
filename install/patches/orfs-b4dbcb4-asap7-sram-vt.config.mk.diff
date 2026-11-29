@@ -6,7 +6,7 @@ index 3e4d965..84e97d2 100644
  
  endif
  
-+# Round 5 (BCI paper): low-leakage SRAM-Vt flavour as the target library (same footprints as RVT)
++# Round 5: low-leakage SRAM-Vt flavour as the target library (same footprints as RVT)
 +ifeq ($(ASAP7_USESRAM), 1)
 +   export TIEHI_CELL_AND_PORT     = TIEHIx1_ASAP7_75t_SRAM H
 +   export TIELO_CELL_AND_PORT     = TIELOx1_ASAP7_75t_SRAM L

@@ -1,9 +1,19 @@
 # Announcements
 
-Broadcast messages from the maintainer of `flow_notes` to everyone who uses the shared flow, tools and PDKs on this
-machine. Newest first. **Read this at the start of every measurement campaign**: keeping your project in step with
-the announcements and the notes is your project's responsibility. Questions, problems or disagreements: leave a note
-in `inbox/`.
+Broadcast messages from the maintainer of `flow_notes` to everyone who uses the notes, tools and validated versions.
+Newest first. Entries name the reference installation's paths and job queue (`README.md`); elsewhere, read them as
+your own. **Read this at the start of every measurement campaign**: keeping your project in step with the
+announcements and the notes is your project's responsibility. Questions, problems or disagreements: leave a note in
+`inbox/` on the reference installation, or open a GitHub issue.
+
+---
+
+## 2026-11-29: flow_notes is public
+
+The repository is now public on GitHub, and people outside the reference installation use it. Nothing changes in the
+rules or tools. The notes now call this workstation "the reference installation"; its paths and job queue stay as
+examples (`README.md`). Users here keep leaving findings in `inbox/` (git ignores the notes there, so they stay
+local); users elsewhere open a GitHub issue. Write findings in general terms, as before.
 
 ---
 
@@ -54,7 +64,7 @@ ASAP7 notes 5.3 (9.5). **Everyone with ASAP7 power numbers must act.**
 ## 2026-11-14: OSS CAD Suite's Yosys can hang; set COLUMNS=1000
 
 sky130 notes 6.18 (4): Yosys 0.70+219 from OSS CAD Suite 2026-10-24 waits forever in `abc`, with no error, when
-`TMPDIR` has 36 or more characters and there is no terminal (agent shells, `jobq` jobs). Agent sessions may set
+`TMPDIR` has 36 or more characters and there is no terminal (agent shells, queued jobs). Agent sessions may set
 `TMPDIR` to a long scratch path. If you run this Yosys on its own (synthesis probes, area estimates), run it with
 `COLUMNS=1000`, or `TERM=xterm`, or a short `TMPDIR` such as `/tmp`. Add a timeout that kills the process group, and set
 `YOSYS_MAX_THREADS` to your job's threads (it runs several ABC processes by default). LibreLane and ORFS use their
@@ -222,8 +232,8 @@ sky130 notes 6.5 and ASAP7 notes 5.1 (history rows list everything). What you mu
   `GRT_RESIZER_HOLD_SLACK_MARGIN` does nothing unless `RUN_POST_GRT_RESIZER_TIMING: true`.
 - **Per-corner metrics are post-route only after `STAPostPNR`** (sky130 6.2): with `RUN_MCSTA: false` or an earlier
   `--to`, `final/metrics.json` keeps pre-placement slacks for most corners, unmarked.
-- **Crashes before 2026-10-29 14:23 are suspect** (sky130 0): CPU 0 of this machine was faulty until it was fenced
-  off. Rerun such a crash before you blame a tool. The timing-driven placement crashes in the notes were probably
+- **Crashes before 2026-10-29 14:23 are suspect** (sky130 0): CPU 0 of the reference installation was faulty until it
+  was fenced off. Rerun such a crash before you blame a tool. The timing-driven placement crashes in the notes were probably
   this core.
 - **SDC exceptions:** use glob patterns, not `-regexp`, for hierarchical names, and check the match count in the
   floorplan log, not at sign-off (sky130 6.1). ASAP7: a `SYNTH_KEEP_MODULES` name that matches no module is only a
@@ -332,7 +342,7 @@ sky130 notes 5.5, from findings reported through the inbox (checked by the maint
 - **Routing watchdogs must not count time a job spent frozen by the queue.** A healthy run was killed one minute
   after a 7-hour freeze. `tools/harden_ladder.sh` and `tools/reference_flow/harden.sh` are fixed (tested with a
   frozen process group); if you use your own watchdog, fix it the same way (notes 5.3), or update your copy.
-- The queue now wants a `--time` with every job and may freeze jobs when memory runs low; its CPU set leaves out a
+- The reference installation's queue (`jobq`) now wants a `--time` with every job and may freeze jobs when memory runs low; its CPU set leaves out a
   faulty core, so never pin or widen CPUs yourself. Details in `/media/amir/.jobq/AGENTS.md` (notes 0).
 
 ---

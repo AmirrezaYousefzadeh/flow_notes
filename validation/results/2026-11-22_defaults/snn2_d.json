@@ -29,7 +29,7 @@
   "output_cap_load_fF": 33.442,
   "hold_margin_ns": 0.1,
   "clock_gates_fixed_before_cts": false,
-  "synth_excluded_cell_file": "/media/amir/flow_notes/tools/sky130_hd_no_synth_drive1.cells",
+  "synth_excluded_cell_file": "tools/sky130_hd_no_synth_drive1.cells",
   "cts_root_buffer": "sky130_fd_sc_hd__clkbuf_16",
   "pythonhashseed": "0",
   "versions": {

@@ -1,4 +1,4 @@
-origin: BCI_paper (archived in /media/amir/Arxive/BCI_paper since 2026-11), commit cc819ec (2026-10-13); the copied
+origin: a BMI decoder project's repository (the same as lmem16's), commit cc819ec (2026-10-13); the copied
 tracked files are unmodified against it; copied 2026-10-30
   rtl/bmi_snn_min32.v           <- rtl/gen/pdk/asap7sram/bmi_snn_min32.v (sw/gen_variant.py --pdk retarget; last commit
                                    f39b165, 2026-09-19). The SRAM-Vt copy: it differs from rtl/gen/pdk/asap7/ only in the
@@ -11,7 +11,7 @@ tracked files are unmodified against it; copied 2026-10-30
                                    /^ff$/{n++; if(n==50) exit}'`): the first 50 bins, 206 tokens (156 events + 50 ticks)
   stim/expect_w50.hex           <- sim/vecfull_h32_indy_20160630_01/expect.hex, first 100 lines (y0, y1 of 50 bins)
                                    (the first 50 bins and the weights are identical in sim/vec_h32_indy_20160630_01/)
-  sdc/constraint.sdc            <- /media/pdk/OpenROAD-flow-scripts/flow/designs/asap7/bmi_snn_min32_5m_sram/constraint.sdc,
+  sdc/constraint.sdc            <- <ORFS>/flow/designs/asap7/bmi_snn_min32_5m_sram/constraint.sdc,
                                    written by the project's synthesis/run_orfs5.sh (e575eb1, 2026-09-23); unchanged (ps,
                                    200000; reset and mode_dense false paths; no derate, no propagated clock)
   ORFS settings (design.sh ORFS_EXTRA) from that run's config_used.mk: ADDER_MAP_FILE :=, ABC_AREA = 1,

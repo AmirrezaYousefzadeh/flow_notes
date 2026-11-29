@@ -1,7 +1,7 @@
-# Regenerates rtl/bmi_snn_lmem16.v: the logic of BCI_paper's sw/gen_variant.py (commit cc819ec) for one variant, with
-# bmi_snn_lmem2g's entry and H = 16. Reads <bci root>/rtl/bmi_snn_par.v only (the project's generator writes into the
+# Regenerates rtl/bmi_snn_lmem16.v: the logic of the source project's sw/gen_variant.py (commit cc819ec) for one variant, with
+# bmi_snn_lmem2g's entry and H = 16. Reads <source root>/rtl/bmi_snn_par.v only (the project's generator writes into the
 # project). For H = 64 it reproduces the lmem2g validation RTL (git 37c170b) byte for byte (checked 2026-11-03).
-# Usage: python3 gen_rtl.py <bci root> [name H out.v]     (default: bmi_snn_lmem16 16 rtl/bmi_snn_lmem16.v)
+# Usage: python3 gen_rtl.py <source root> [name H out.v]     (default: bmi_snn_lmem16 16 rtl/bmi_snn_lmem16.v)
 import re, sys
 from pathlib import Path
 

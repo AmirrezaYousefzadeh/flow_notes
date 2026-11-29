@@ -1,10 +1,11 @@
-# Upstream watch: installed versions against upstream
+# Upstream watch: the reference installation's versions against upstream
 
 **Last review: 2026-11-01** (monthly, automated; report in `maintenance/reports/2026-11.md`). **Next review: 2026-12-01** (automated, `maintenance/README.md`).
 
 The open-source tools and PDKs change quickly. Several rules in the notes exist only because of bugs that upstream has
 since fixed, and some recommended practices change with new releases. On the 1st of every month, an automated run of the
-general agent of `/media/amir` reviews upstream and updates this file and the notes. The owner decides which upgrades to install.
+maintainer reviews upstream and updates this file and the notes. The owner decides which upgrades to install on the
+reference installation (paths below are its paths).
 
 ## Upgrade policy (owner's decision, 2026-10-28)
 

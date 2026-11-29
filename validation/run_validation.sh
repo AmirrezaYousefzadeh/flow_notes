@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Validation of a tool/PDK set on the reference design: the SRAM22 macro test design of the verified sky130
 # measurement flow (copy in neat_ref/, origin commit in neat_ref.COMMIT): hardening, then a 200-bin annotated
-# gate-level simulation and per-pin OpenSTA power. Run through jobq.
+# gate-level simulation and per-pin OpenSTA power. Run through the job queue (jobq).
 # Usage: run_validation.sh old|new|ol2newpdk
 set -euo pipefail
-V=/media/amir/flow_notes/validation
+V="$(cd "$(dirname "$0")" && pwd)"
 T=/media/hardware_design_tools
 case "${1:?old|new}" in
   old) ;;   # OpenLane 2.3.10 with /media/pdk/sky130A, as the copy was written

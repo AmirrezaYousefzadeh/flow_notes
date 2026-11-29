@@ -75,9 +75,10 @@ status=0
 "$TOOLS/harden_ladder.sh" "$CFG" "$WORK" "$UTILS" || status=$?
 [[ $status -eq 0 ]] || { echo "$NAME: no utilisation accepted (see $WORK/ladder.json)"; exit 1; }
 
-python3 - "$WORK" "$(versions_json)" <<'PY'
+python3 - "$WORK" "$(versions_json)" "$(dirname "$TOOLS")" <<'PY'
 import glob, json, os, re, sys
-work, versions = sys.argv[1], json.loads(sys.argv[2])
+work, versions, notes = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
+inside = lambda p: os.path.relpath(p, notes) if p and p.startswith(notes + "/") else p   # flow_notes files: relative
 run = f"{work}/runs/accepted"
 m = json.load(open(f"{run}/final/metrics.json"))
 so = json.load(open(f"{run}/signoff/signoff.json"))
@@ -97,7 +98,7 @@ summary = {
     "output_cap_load_fF": json.load(open(f"{run}/resolved.json")).get("OUTPUT_CAP_LOAD"),
     "hold_margin_ns": json.load(open(f"{run}/resolved.json")).get("PL_RESIZER_HOLD_SLACK_MARGIN"),
     "clock_gates_fixed_before_cts": bool(os.environ.get("PRE_CTS_TCL")),
-    "synth_excluded_cell_file": json.load(open(f"{run}/resolved.json")).get("SYNTH_EXCLUDED_CELL_FILE"),
+    "synth_excluded_cell_file": inside(json.load(open(f"{run}/resolved.json")).get("SYNTH_EXCLUDED_CELL_FILE")),
     "cts_root_buffer": json.load(open(f"{run}/resolved.json")).get("CTS_ROOT_BUFFER"),
     "pythonhashseed": os.environ.get("PYTHONHASHSEED"), "versions": versions}
 json.dump(summary, open(f"{work}/harden.json", "w"), indent=1)

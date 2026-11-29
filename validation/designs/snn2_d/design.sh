@@ -1,4 +1,4 @@
-# Validation design 3 (sky130, dense adder-tree core): synaptic_delay's snn2_d, a hardwired, fully parallel SNN for SHD
+# Validation design 3 (sky130, dense adder-tree core): an SNN project's snn2_d, a hardwired, fully parallel SNN for SHD
 # (140 inputs -> 64 -> 64 -> 20 classes, synaptic delays 0..29 frames) whose ternary weights are wiring into trees of
 # 12 986 directly instantiated full adders; 155 dlclkp clock gates (one per input counter, one per register bank).
 # Sourced by ../../flow/*.sh, with D (this directory) and, for the simulation, OUT (the output directory) set.

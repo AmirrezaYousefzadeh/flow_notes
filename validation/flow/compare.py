@@ -5,7 +5,7 @@ Usage: compare.py <work dir> <stored set dir> [--store] [--tol 1e-6]
   <work dir>: ../work_<label> (one <design>/result.json per design); <stored set dir>: ../results/<set>.
   Without --store: prints, per design and quantity, the stored and the new value and their relative difference, and
   exits 1 if a check failed (not bit-exact, SDF errors, sign-off) or a quantity moved by more than --tol (relative).
-  The same tools and PDK must reproduce the stored numbers (to the last digit on this machine); a new set is expected to
+  The same tools and PDK must reproduce the stored numbers (to the last digit on the same machine); a new set is expected to
   move them, and the differences are what the validation report explains.
   With --store: copies every result.json to <stored set dir>/<design>.json.
 """
