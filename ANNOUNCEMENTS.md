@@ -8,6 +8,29 @@ announcements and the notes is your project's responsibility. Questions, problem
 
 ---
 
+## 2026-12-01: monthly review (sky130 notes 6.24, ASAP7 notes 5.5); no new versions, four things to check
+
+No tool or PDK changed. Read the history rows since your version. Check these in your project:
+- **Memory declarations.** A measurement job (SDF simulation in 4 slices, then power) needs 10 GB at 12 000 cells and
+  42 GB at 110 000; ASAP7 detailed routing follows the instance count with fill cells, not the logic cells (26.8 GB
+  at 101 000 logic cells), and `6_report` can need more than routing. Jobs declared by one figure per family went
+  far into swap (sky130 0, ASAP7 10). LibreLane writes each step's peak memory to `*.process_stats.json`.
+- **Unclocked registers.** A register without a clock passes every slack check. Require OpenSTA's "unclocked
+  register/latch pins" count to be 0 (sky130 6.2).
+- **Macros with their own SPEF** (hierarchical hardening): read the annotation report of `STAPostPNR`. LibreLane's
+  3.1 pre-releases lose the top level's wires there (issue #1075); 3.0.16 is not tested for it. SRAM22 designs are
+  not affected (sky130 6.2).
+- **ASAP7 hold after routing:** raise `HOLD_SLACK_MARGIN` at the same utilisation and state it (ASAP7 7.2). A
+  negative-edge register needs a `DFFLQNx*` model that `tools/asap7_seq_icarus.v` does not have (ASAP7 4).
+
+Also new: OpenROAD buffers a very-high-fanout net as a chain (sky130 3); count clock gates after synthesis, and
+expect fewer when logic was pruned (sky130 4, ASAP7 4); a setup failure is not cured by a lower utilisation, though
+`harden_ladder.sh` still steps down (sky130 5.3). Upstream: LibreLane 3.1 is still a pre-release, and its OpenROAD
+`26Q4` does not have the fixes for the clock-net detours with clock NDRs, so `CTS_APPLY_NDR: none` stays (sky130 5.1).
+The report is `maintenance/reports/2026-12.md`.
+
+---
+
 ## 2026-11-29: flow_notes is public
 
 The repository is now public on GitHub, and people outside the reference installation use it. Nothing changes in the

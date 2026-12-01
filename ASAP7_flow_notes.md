@@ -1,6 +1,6 @@
 # ASAP7 flow notes: synthesis, place and route with ORFS, gate-level simulation and power
 
-**Version 5.4, last updated 2026-11-29.** The full history is in "Version history" at the end.
+**Version 5.5, last updated 2026-12-01.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, place and route or measure anything on ASAP7 (the predictive 7 nm library). It is
 written for engineers and AI agents. It collects what was learned measuring several neural-network
@@ -134,7 +134,7 @@ Maintained copies are in `tools/` in this repository (see its README). For ASAP7
 | tool | what it does | status |
 |---|---|---|
 | `write_sdf_sta.tcl` | SDF from OpenSTA (ORFS writes none) | verified |
-| `asap7_seq_icarus.v` | behavioural DFFHQNx1/2/3, ICGx1/2, DHLx1 (RVT and SRAM-Vt) for Icarus | verified bit-exact; lacks DLLx1 |
+| `asap7_seq_icarus.v` | behavioural DFFHQNx1/2/3, ICGx1/2, DHLx1 (RVT and SRAM-Vt) for Icarus | verified bit-exact; lacks DLLx1 and the negative-edge DFFLQNx* (section 4) |
 | `sdf_sanitize_for_icarus.py` | ps → ns rescale, empty triplets, COND unwrap | see 8.1 (ICG rise delay) |
 | `gen_phys_stubs.py` | empty modules for tap, fill, decap | verified |
 | `hold_sta.tcl` | own setup and hold check at one corner with SPEF; reads the run's `6_final.sdc` (or one clock with `PERIOD` in ps) | verified on sky130 |
@@ -231,7 +231,13 @@ ratios (4.4×, 9.7×, 10.1× between neighbours) agree with the off-currents of 
   (active low). Check the latch count in the routed netlist against the RTL. Yosys `stat` counts only flip-flops as
   sequential area; latches are not counted.
 - **Flip-flops have only a QN output** (`DFFHQNx*`), so they power up at 1 in Verilator. The testbench must ignore the
-  outputs during reset.
+  outputs during reset. A register on the falling clock edge maps to `DFFLQNx*`, which `tools/asap7_seq_icarus.v`
+  does not model (7 such cells in each routed netlist of one core family): add a model, or the vendor's is used
+  with its rounding (8.1).
+- **Count the clock gates after synthesis** (`1_2_yosys.v`), not after routing, and expect fewer than in the RTL when
+  logic was pruned: synthesis removes a directly instantiated gate whose registers were all optimised away (152 of
+  155 on two pruned cores). A check after routing that demanded the RTL's count rejected five routed utilisations of
+  each core, about 4 h each, for nothing.
 - **A separate write clock for latch memories.** With one clock for the core and the latch-row write gates, CTS
   balanced the core clock against the deep write trees and the clock took 73 % of power. A separate, host-driven
   write-clock port fixed it.
@@ -349,6 +355,19 @@ is repaired at CTS and after global routing, and never after detailed routing (s
 - ORFS hold repair after global routing ran about 3 h on about 200 endpoints in a large latch core. The cause was skew
   between gated clock subtrees on a path that is not functional; a false path fixed it. Keep such exceptions minimal
   and count the objects they match (sky130 notes 6.1).
+- **When hold fails after routing, raise `HOLD_SLACK_MARGIN` at the same utilisation** (ps in ORFS; the default
+  is 0). Because nothing repairs hold after detailed routing, the margin must exceed what routing and extraction
+  take away, and a small step is hit or miss:
+
+  | core (instances) | margin | hold before | hold after | cells added |
+  |---|---|---|---|---|
+  | 23 800 cells, 60 %, FF | 10, then 20 ps | −2.55 ps | −0.91, then +7.75 ps | 26 |
+  | 617 000, TT | 10 ps | −13.8 ps | +8.9 ps | 1 |
+  | 570 000, TT | 10 ps | −4.02 ps | −3.94 ps | 11 |
+  | 668 000, TT | 90 ps | −80.4 ps | +15.4 ps | 1 224 |
+
+  Thirteen other logic cores of the first family passed FF hold with the default (worst slack +0.9 to +48 ps). State
+  the margin with the result, as in the sky130 notes (5.1).
 
 **7.3 Latch paths.** Do not waive them (sky130 notes 9.2). Time them.
 
@@ -482,8 +501,13 @@ and put ASAP7 CTS `BUFx` cells in "Combinational". Check the breakdown classes b
 | Icarus SDF, 5 000-bin window, 20 k-cell core | 1 | 60 min RVT, 55 min SRAM-Vt | < 1 GB |
 | Verilator, 1.58 M-instance routed netlist | | build 20 min, run 6 min | 6–8 GB |
 
-Detailed-routing memory scaled at 70–125 kB per instance, depending on the design. `6_report` (RCX) can need almost as
-much as detailed routing: declare the larger of the two.
+Detailed-routing memory scaled at 70–125 kB per instance, depending on the design. **"Instance" here counts
+everything placed, fill and tap cells included** (`6_report.json`'s instance count), not the logic cells: adder-tree
+cores at 60 % (4 threads) peaked at 5.1 GB with 11 000 logic cells (27 min), 15.9 GB with 51 000 (62 min) and 26.8 GB
+with 101 000 (63 min; 382 600 instances with fill), which is 260–460 kB per logic cell. Jobs declared at 12 GB by the
+logic-cell count used 16–26 GB and went into swap. `6_report` (RCX) can need as much as detailed routing or more:
+a 622 000-instance core at 10 % utilisation peaked at 51.7 GB in `6_report` against 40.0 GB in detailed routing, and
+`6_report` then ran 28 h at 4 % CPU, in swap or frozen. Declare the larger of the two.
 
 **Swap.** Detailed routing of a 74 500-instance core (3 threads, 3 iterations, 19.2 GB peak in RAM, 2.8 h) ran 10–14 %
 longer with its RAM capped at 11.6 or 5.3 GB and about 19 GB in swap. A much larger run was slower in swap (26.5 h at
@@ -525,6 +549,10 @@ Everything in sky130 notes section 10, plus:
 - **f_max at SS** of that core: 667 MHz RVT, 480 MHz SRAM-Vt. An earlier 2.3 / 1.8 GHz came from runs with stopped
   clock propagation and is not trusted.
 - **A large latch-memory core**: the weight memory was about 86 % of the area.
+- **At a slow real-time clock, SRAM-Vt ASAP7 is almost all leakage.** Twelve adder-tree cores (11 000–101 000 cells,
+  100 kHz, clock stopped between frames, leakage-corrected liberties of 9.5): static share 99.5–99.7 %, and 4.1–5.3
+  times the energy of the same cores on sky130 at tt, 1.8 V. A smaller node does not lower the energy of a design
+  that waits most of the time. Glitch factors there: 1.14–1.98.
 
 ## 13. Open questions
 
@@ -557,3 +585,4 @@ General questions that no measurement here has answered yet. Report answers thro
 | 5.2 | 2026-11-03 | CTS of OpenROAD `dcf3613` can leave a clock gate without its clock; check `6_final.v` with `check_clock_gates.py` (6.4, 11) |
 | 5.3 | 2026-11-20 | from the inbox, reproduced: OpenSTA loses the leakage of toggling ASAP7 cells (output pins in the leakage conditions, no `cell_leakage_power`): 16–37 % too low; leakage-corrected copies in `/media/pdk/asap7_power_libs_ef2cb37` (`tools/asap7_power_libs.py`) for power; 9.5 corrected (it had the direction reversed), pitfalls row, 1, 9.1, 11, 12 |
 | 5.4 | 2026-11-29 | the repository is public: the notes no longer speak of "this machine"; paths and the job queue are those of the reference installation (README); findings go to `inbox/` there, or to a GitHub issue (header, 0, 1, 2) |
+| 5.5 | 2026-12-01 | monthly review, from the projects (each checked against its logs): negative-edge flip-flops (`DFFLQNx*`) are not in `asap7_seq_icarus.v`, and the clock-gate count after synthesis can be lower than the RTL's (4); `HOLD_SLACK_MARGIN` retries at the same utilisation, with measured cases (7.2); detailed-routing memory counts fill cells, `6_report` can need more than routing (10); slow-clock SRAM-Vt cores are 99.5 % leakage (12) |

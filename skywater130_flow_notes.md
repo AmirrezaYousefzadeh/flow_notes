@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.23, last updated 2026-12-01.** The full history is in "Version history" at the end.
+**Version 6.24, last updated 2026-12-01.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -114,7 +114,16 @@ projects at once. These are its rules; on any shared machine similar rules are w
   - OpenROAD detailed routing: 10–15 GB for 100 000-cell cores; above 20 GB for a 155 000-latch core, which then
     failed.
   - OpenROAD repair at a low-voltage corner: 40–45 GB (section 5.7).
-  - Gate-level simulation and power of a 34 000-cell core in 4 parallel slices: 22 GB, 58 min.
+  - Gate-level simulation and power of a 34 000-cell core in 4 parallel slices: 22 GB, 58 min. The same job (SDF
+    Icarus in 4 slices, then OpenSTA power) on other adder-tree cores: 10 GB at 12 000 cells, 13–16 GB at
+    25 000–33 000, 30–32 GB at 85 000–92 000, and 42 GB plus 11 GB of swap at 110 600 cells (8.5 h). Declare by cell
+    count, not one figure for a whole family.
+  - LibreLane hardening of those cores (4 threads, 40 %): 2.3–9.5 GB and 6–71 min for 12 000–110 000 cells; a run
+    with hold retries peaked at 14 GB. Detailed routing of a 129 000-cell logic core at 30 % (6 threads): 15 min,
+    4 GiB.
+  - **LibreLane records each step's peak memory**: every step directory of a run has a `*.process_stats.json`
+    (`peak_resources.memory_rss`, threads, CPU share) next to its `runtime.txt`. Take your `--mem` from an earlier
+    run of a similar design.
 - **Nix builds run outside the queue.** A `nix develop` that has to compile tools runs in the Nix daemon, not in your
   job; the daemon is capped at 2 builds × 4 cores. On the reference installation, tool installation is the maintainer's job.
 - **Never edit a running bash script in place.** Bash reads scripts incrementally, so editing one mid-run corrupts
@@ -296,6 +305,12 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     and `sdlclkp`; `tools/root_clock_correction_multipdk.py` also the other PDKs' clock gates.
   - A gate inside a wrapper module gets an escaped name (`\u_x_icg.u_icg`) that Icarus cannot annotate unless you
     rename (section 5.4); a wrapper of this kind caused the only SDF errors of an otherwise clean SoC.
+- **Build the tree of a very-high-fanout select net in the RTL.** OpenROAD's design repair buffers such a net as a
+  chain, not a tree. A register that selected 256:1 multiplexers got `buf_12` cells in series, each driving 50–65
+  loads and the next buffer: about 20 in a row on the worst path, 0.6–0.75 ns each at ss, so the path took 16.3 ns
+  at tt and 31.8 ns at ss and missed a 25 ns clock by 4.2 ns (`RSZ-0038 Inserted 1566 buffers in 158 nets`).
+  Replicate the register per group of loads, or decode once and distribute. Look for `load_slew*` cells in series in
+  the worst setup path.
 - **Mind the clock-gate fan-out.** An ICG driving about 80 spread-out sinks got no leaf buffers from CTS: 1.4–2 ns slew
   and hold failures. Group about 300 or more sinks per gate. An ICG driving an SRAM22 clock pin directly gave 1.5–2 ns
   slew against a 0.35 ns limit (section 9.1).
@@ -326,7 +341,14 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
   instance counts as unmapped. Set `ERROR_ON_UNMAPPED_CELLS: false` and count the real unmapped cells yourself:
   `tools/check_metrics.py --synth-stat <run>/<synthesis step>/reports/stat.json` (alone, right after synthesis, or
   together with the run's `final/metrics.json`) counts the `$` cell types that are not module names.
-- After synthesis, compare the flip-flop and latch counts with the RTL.
+- After synthesis, compare the flip-flop and latch counts with the RTL. Compare the clock-gate count there too, not
+  after routing, and expect it to be lower when logic was pruned: synthesis removes a directly instantiated gate
+  whose registers were all optimised away (152 of 155 on two pruned cores, in sky130 and ASAP7 alike). A check that
+  demanded the RTL's count rejected five routed utilisations of each core, 4 h each, for nothing.
+- **A synthesis-only area probe needs the flow's cell lists.** Bare `abc -liberty` on `sky130_fd_sc_hd` maps logic
+  onto `lpflow_isobufsrc` isolation cells (1 657 of 45 637 cells in one probe of 95 modules). Pass the exclusion
+  lists LibreLane uses (`no_synth.cells` or the drive-1 list of 1.1, and `drc_exclude.cells`) as `-dont_use`; the
+  area in that probe was 40 % higher with them (measured with the PDK's list, before the drive-1 rule).
 - **Count the escaped names in the synthesis netlist** (identifiers starting with `\` that contain `.` or `/`). It is a
   cheap early warning for section 5.4; kept-hierarchy designs had 875–3 851 already after synthesis.
 - Synthesis is deterministic. Comment-only RTL changes give a byte-identical netlist, which is a cheap way to prove
@@ -417,7 +439,22 @@ hand ran 2.8 days before anyone noticed.
   233 000-cell core (2026-11-20), and an identical rerun passed.
 - **Never overwrite an accepted run by reusing its tag.** A resubmission with the same run tag deleted an accepted
   layout before it could be cancelled (LibreLane's `--overwrite`, or a script that clears the tag).
-- **Log every attempt**, accepted or rejected, with its reason and run time.
+- **Log every attempt**, accepted or rejected, with its reason and run time. Keep Yosys's console output out of the
+  attempt log, or expect its size: a design with many kept ROM modules wrote 97 MB per attempt, 1.18 of 1.21 million
+  lines from synthesis.
+- **A setup failure is not a routing failure either.** A lower utilisation rarely repairs a path that is too long
+  at ss: a core with clean routing and hold met at all 9 corners failed setup by 4.2 ns at ss, and the next
+  attempt at 20 % could not help (the cause was in the RTL, section 3). `harden_ladder.sh` still steps down on a
+  setup failure; read the verdict and stop it. A period the design cannot reach also costs time before routing: the
+  setup repair after CTS moved the worst slack from −9.8 to −4.0 ns in 300 iterations and 25 minutes, and no
+  watchdog covers that step. Find the reachable period from the first run's ss slack before you tighten the clock.
+- **A cancelled ladder leaves no `ladder.json`**: the file is written when the loop ends. Until then the attempts
+  are in `<work dir>/ladder_attempts.tsv`.
+- **The repairs after global routing scale well without congestion.** On a 260 000-cell core at 20 % (4 threads),
+  `RUN_POST_GRT_DESIGN_REPAIR` took 10 min (1 428 cells resized), `RUN_POST_GRT_RESIZER_TIMING` 15 min (1 396 hold
+  buffers) and detailed routing 44 min, of 117 min in all. Reported from the same design family at 30–50 %, with the
+  logs gone: global routing still congested after hours, and a design repair that ran 20 h. Put a time limit on
+  these steps too, one that does not count frozen time.
 - **In a comparison, harden every design under the same rule**; do not tune utilisation per design by hand.
 - `tools/harden_ladder.sh <config> <work dir> "50 40 30 20"` does all of this for any LibreLane configuration. It
   accepts on LibreLane's worst setup and hold slack over all its STA corners (stricter than LibreLane's own checkers,
@@ -580,6 +617,10 @@ macro has a liberty per corner (9.1). `signoff_sta.tcl` checks one corner (one l
   pre-placement values of `STAPrePNR` (unplaced netlist, ideal clocks) for every corner the single-corner
   `STAMidPNR` did not analyse, unmarked (LibreLane issue #1040, fix open as PR #1042). `check_metrics.py` and
   `harden_ladder.sh` reject such a run. Signing off at the typical corner only is a weaker choice.
+  **A register without a clock passes every slack check**, because it has no timed path: one clocked by a data
+  signal, a ripple counter, or a clock made in logic without `create_generated_clock`. Only OpenSTA's check shows it
+  (`report_checks -unconstrained`, or the "unclocked register/latch pins" count of `check_setup -verbose`, which
+  LibreLane's STA logs print). Require that count to be 0, or constrain those clocks.
   **If a macro comes with its own SPEF** (a block hardened first, `MACROS` with `spef` entries), read the
   `report_parasitic_annotation` lines in the `STAPostPNR` logs: LibreLane reads the top level's SPEF and then each
   macro's with `read_spef -corner ... -path`, and in LibreLane 3.1's pre-releases (OpenSTA 3.1) the second read drops
@@ -1056,3 +1097,4 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 | 6.21 | 2026-11-26 | from the inbox, checked: the SRAM22 liberty measures slew 10–90 %, the cells 20–80 %; OpenSTA scales by 4/3 at macro pins; the 0.351 ns limit is the end of the macro's tables and cannot be met on the clock pin at ss with any `sky130_fd_sc_hd` cell; an inverter pair meets it at tt and ff (9.1) |
 | 6.22 | 2026-11-29 | the repository is public: the notes no longer speak of "this machine"; paths and the job queue are those of the reference installation (README); findings go to `inbox/` there, or to a GitHub issue (header, 0, 1, 2) |
 | 6.23 | 2026-12-01 | monthly review, upstream: the two PRs for OpenROAD #11653 were merged after the `26Q4` tag, so LibreLane 3.1's OpenROAD lacks them (5.1); with macro SPEFs, read the annotation report of `STAPostPNR` (LibreLane #1075: 3.1's pre-releases lose the top level's SPEF; 6.2); two open LibreLane issues in the antenna repair of 3.0.x, for tapeouts (#1070, #1071; 12) |
+| 6.24 | 2026-12-01 | monthly review, from the projects (each checked against its logs): memory of the measurement job and of hardening by cell count, LibreLane's `*.process_stats.json` (0); OpenROAD buffers a very-high-fanout net as a chain (3); the clock-gate count after synthesis can be lower than the RTL's, and a bare `abc -liberty` probe maps onto isolation cells (4); a setup failure is not a routing failure, a cancelled ladder leaves only `ladder_attempts.tsv`, run times of the repairs after global routing (5.3); unclocked registers pass every slack check (6.2) |
