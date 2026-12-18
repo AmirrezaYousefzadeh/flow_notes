@@ -26,8 +26,12 @@ if [[ -z "$CLAUDE" ]]; then
   exit 1
 fi
 
+# The local folder's name may differ from the repository's: tell the run where the repository is.
+PROMPT="The \`flow_notes\` repository is the folder $NOTES on this machine; every \`flow_notes\` below means that folder.
+
+$(cat "$NOTES/maintenance/monthly_review_prompt.md")"
 cd "$WORKSPACE"
-nice -n 19 "$CLAUDE" -p "$(cat "$NOTES/maintenance/monthly_review_prompt.md")" \
+nice -n 19 "$CLAUDE" -p "$PROMPT" \
   --permission-mode auto \
   --add-dir "$MEMORY_DIR" \
   --disallowedTools "Bash(rm -rf:*)" "Bash(sudo:*)" "Bash(nix profile:*)" "Bash(pip install:*)" \
