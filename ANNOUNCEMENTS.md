@@ -8,6 +8,15 @@ announcements and the notes is your project's responsibility. Questions, problem
 
 ---
 
+## 2026-12-18: on the reference installation this repository's folder is now `openpdk_flow`
+
+Only the folder's name changed, from `flow_notes` to `openpdk_flow` (same parent folder); the GitHub repository keeps
+its name. The old path no longer exists and has no link. Update every script, configuration and note of your project
+that uses the old path, for example a default for the notes' location or a path to a validation file. Leave inbox
+notes in the new folder's `inbox/`. Copies of the tools in your project are not affected.
+
+---
+
 ## 2026-12-01: monthly review (sky130 notes 6.24, ASAP7 notes 5.5); no new versions, four things to check
 
 No tool or PDK changed. Read the history rows since your version. Check these in your project:

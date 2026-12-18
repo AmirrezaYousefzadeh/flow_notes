@@ -107,6 +107,11 @@ set to the last digit, use a label as long as the stored set's** (5 characters: 
 can move a number slightly, until LibreLane ships an OpenROAD with the upstream fixes. One unseeded rerun with the
 default 0.1 ns margin did not reproduce an earlier one (worst hold −0.003 instead of −0.057 ns).
 
+**The repository's own path counts too.** On 2026-12-18 the reference installation's copy moved to a folder whose
+name is 2 characters longer (`flow_notes` → `openpdk_flow`, same parent folder). A 3-character label keeps the work
+directories as long as before, but the designs' own files now have longer paths. The stored sets were not hardened
+again after the move, so a rerun may differ from them in a tie.
+
 ## Previous procedure
 
 Until 2026-10-29 only the SRAM22 design was validated, with a private copy of its project's flow (`neat_ref/`, not in
