@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.24, last updated 2026-12-01.** The full history is in "Version history" at the end.
+**Version 6.25, last updated 2026-12-21.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -171,6 +171,14 @@ in `validation/`), with its paths: elsewhere, substitute your own. `ANNOUNCEMENT
   directory (`oss-cad-suite-2026-10-24`, `librelane-3.0.16`), and its scripts check `iverilog -V` and the PDK's
   `$PDK_ROOT/sky130A/SOURCES` against the pinned build and warn or stop on a mismatch (which also catches a mix of
   OpenLane 2 with the new PDK).
+  - **Read the versions from stdout only.** When several jobs start `nix develop` at the same moment, Nix can print
+    `error (ignored): SQLite database '...eval-cache-v6/....sqlite' is busy` or `waiting for another Nix process to
+    finish fetching input ...` on stderr; the commands still run correctly. A check that reads the merged output
+    (`2>&1`) line by line takes those lines for the versions and stops (3 of 6 jobs that started together, 2026-12-04).
+    Parse stdout, and keep stderr in a log file, not in `/dev/null`.
+  - **Under `set -o pipefail`, `v=$(cmd 2>&1 | head -n 1)` can fail without a message:** `head` exits after one
+    line, `cmd` gets SIGPIPE on its next write, and the assignment takes the pipeline's status (`iverilog -V` did).
+    `sed -n 1p` reads to the end and is safe.
 Folders that were moved keep absolute symlinks to old locations, and old scripts may still name a home-directory
 workspace that no longer exists. Check links with `find -xtype l` and grep for the old
 path: a broken link to a liberty file makes a macro silently disappear from the power analysis.
@@ -455,6 +463,14 @@ hand ran 2.8 days before anyone noticed.
   buffers) and detailed routing 44 min, of 117 min in all. Reported from the same design family at 30–50 %, with the
   logs gone: global routing still congested after hours, and a design repair that ran 20 h. Put a time limit on
   these steps too, one that does not count frozen time.
+- **The design repair after global routing can use up the hold margin.** It resizes and buffers nets after the hold
+  repair has finished, and nothing repairs hold again unless `RUN_POST_GRT_RESIZER_TIMING` is on. On six small blocks
+  (130–750 cells, drive-1 synthesis, no port buffers, 100 ns clock, the default 0.1 ns margin; 2026-12-06), raising
+  its slew margin `GRT_DESIGN_REPAIR_MAX_SLEW_PCT` from 10 (the default) to 30 cut the worst hold slack over the 9
+  corners from +0.13–0.14 ns to +0.013–0.024 ns on three of them. Hold was still met. The 30 % margin removed the
+  last post-route slew violations (with 10 %, one block kept 11 pins at 0.86 ns against the 0.75 ns limit) and cost
+  0 to 17 cells per block and +0.5 to +4.8 % energy per operation. If you turn this repair on, check hold after it;
+  zero slew violations has a price on small blocks.
 - **In a comparison, harden every design under the same rule**; do not tune utilisation per design by hand.
 - `tools/harden_ladder.sh <config> <work dir> "50 40 30 20"` does all of this for any LibreLane configuration. It
   accepts on LibreLane's worst setup and hold slack over all its STA corners (stricter than LibreLane's own checkers,
@@ -1098,3 +1114,4 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 | 6.22 | 2026-11-29 | the repository is public: the notes no longer speak of "this machine"; paths and the job queue are those of the reference installation (README); findings go to `inbox/` there, or to a GitHub issue (header, 0, 1, 2) |
 | 6.23 | 2026-12-01 | monthly review, upstream: the two PRs for OpenROAD #11653 were merged after the `26Q4` tag, so LibreLane 3.1's OpenROAD lacks them (5.1); with macro SPEFs, read the annotation report of `STAPostPNR` (LibreLane #1075: 3.1's pre-releases lose the top level's SPEF; 6.2); two open LibreLane issues in the antenna repair of 3.0.x, for tapeouts (#1070, #1071; 12) |
 | 6.24 | 2026-12-01 | monthly review, from the projects (each checked against its logs): memory of the measurement job and of hardening by cell count, LibreLane's `*.process_stats.json` (0); OpenROAD buffers a very-high-fanout net as a chain (3); the clock-gate count after synthesis can be lower than the RTL's, and a bare `abc -liberty` probe maps onto isolation cells (4); a setup failure is not a routing failure, a cancelled ladder leaves only `ladder_attempts.tsv`, run times of the repairs after global routing (5.3); unclocked registers pass every slack check (6.2) |
+| 6.25 | 2026-12-21 | from the inbox, checked: read tool versions from stdout only (parallel `nix develop` prints to stderr), `head` under `pipefail` (1); the design repair after global routing can use up the hold margin (5.3) |
