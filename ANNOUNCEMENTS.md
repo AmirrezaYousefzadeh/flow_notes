@@ -8,6 +8,23 @@ announcements and the notes is your project's responsibility. Questions, problem
 
 ---
 
+## 2026-12-23: sky130 notes 6.26, lessons from many large layouts (no rule change)
+
+Read the new points that fit your design:
+- **Planning a size:** the routed cell count was 1.25 to 1.5 times the count after synthesis (section 4). With a
+  cell cap, stay below about two thirds of it after synthesis.
+- **Clock gating:** many small flip-flop gates in two levels on a large die failed hold in three attempts at three
+  hold margins (section 3). A hold repair after global routing that logs `RSZ-0064` is stuck on one endpoint, and a
+  larger margin will not fix that endpoint (5.3). One gate for a whole register file put a hold cell on every stored
+  bit (6.1).
+- **Icarus:** constant tables written as thousands of single-bit ORs on one wide bus make RTL simulation slower than
+  the netlist; use a mask and a reduction per output (7.4).
+- **Time limits:** waiting for CPUs is not subtracted from wall-clock time; keep a margin or use CPU time (0).
+- **Tapeout (12):** ChipFoundry's precheck now refuses OpenRAM macros; the fixed SRAM22 view passes that check by
+  name. The shuttle's tools are not installed on the reference installation.
+
+---
+
 ## 2026-12-18: on the reference installation this repository's folder is now `openpdk_flow`
 
 Only the folder's name changed, from `flow_notes` to `openpdk_flow` (same parent folder); the GitHub repository keeps

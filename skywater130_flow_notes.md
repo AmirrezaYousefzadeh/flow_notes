@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.25, last updated 2026-12-21.** The full history is in "Version history" at the end.
+**Version 6.26, last updated 2026-12-23.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -94,6 +94,12 @@ projects at once. These are its rules; on any shared machine similar rules are w
   - **Your job may be frozen.** When free memory runs low, the queue freezes a whole job (it stops where it is and its
     memory goes to swap) and resumes it later: it loses no work, only time, possibly hours. Anything in your job
     that measures wall-clock time (a routing watchdog, a timeout) must not count frozen time (section 5.3).
+  - **Waiting for CPUs is not subtracted either.** On a busy machine a step can take much longer for reasons that are
+    not the design's. Two global-routing rounds that shared the machine with another long job and 11 smaller ones
+    took about 50 min more than the later rounds, inside an 8 h limit, and an RTL simulation used 77 % of its time
+    limit. A simulation's rate also changes within a run, so an early rate can underestimate the total. For a hard
+    limit whose failure would be blamed on the design, measure the process's CPU time, or record the machine load
+    with every timed step and keep a margin of about 30 %.
   - **Pass the thread count on.** The job gets `JOBQ_THREADS`. LibreLane: `-j`, `DRT_THREADS` and `STA_THREADS`
     (otherwise its STA and RCX steps run up to 9 corners in parallel on every core, ignoring the queue's CPU set, and
     their memory adds up); ORFS: `NUM_CORES`; make: `-j`.
@@ -326,6 +332,22 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
   skew between gated and ungated domains; `-balance_levels` equalises buffer counts, not delays (OpenROAD issue
   #4185). Check hold on paths that cross a gate. LibreLane can also infer ICGs in Yosys (`SYNTH_CLOCKGATE_*`), but
   direct instantiation keeps the names and the control.
+- **Many small flip-flop gates in two levels on a large die are the hardest case for hold.** A decoder with 196 000
+  cells after synthesis on a 10.6 mm² die had 1 388 clock gates in two levels for 53 497 clock pins, about 39 sinks
+  per gate. It failed hold in all three attempts, with the hold margin after global routing at 0.3, 0.4 and 0.5 ns
+  (worst −0.50, −0.08 and −0.52 ns at `max_ff`; 454, 2 and 52 violations).
+  - Every violation was captured behind a second-level gate, in one of two identical banks.
+  - Gate clock pins saw slews of 2.3 to 3.5 ns at ff, and CTS balanced the latencies with long chains of delay
+    buffers.
+  - On the worst family the skew from launch to capture grew from +0.27 ns after CTS to +0.55 ns after global
+    routing and +1.03 ns after detailed routing (tt). The identical other bank ended at +0.48 ns and met hold.
+  - The layout kept LibreLane's clock NDR (the global router dropped it on one row clock, `GRT-0273`) and did not
+    fix its gates. The remedies of 5.1 (`CTS_APPLY_NDR: none`) and 9.2 (gates fixed at the centre of their sinks)
+    were not tried, nor a larger margin after CTS; whether they close such a case is not known. Each attempt took
+    7 to 8 h.
+
+  Prefer fewer, larger gates (the fan-out rule above). With many small ones, read the clock side of the worst hold
+  paths after the first attempt (5.3).
 - **Mind the names that hierarchy creates.** `(* keep_hierarchy *)` modules and generate blocks become escaped names
   with dots and slashes in the routed netlist. That is allowed, but then you must use the renaming of section 5.4.
 - **No unintended latches.** Check that the latch and flip-flop counts after synthesis equal what the RTL declares.
@@ -343,6 +365,12 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
 
 - Run synthesis alone first (`--to Yosys.Synthesis`). It takes minutes, and gives a cell count and area for sizing
   the floorplan.
+- **Expect 1.25 to 1.5 times the cells after routing.** Over 12 layouts of one decoder family (26 000 to 218 000
+  cells after synthesis, mostly at 20 % utilisation), the routed cells (taps, fill, decaps and diodes excluded) were
+  25 to 52 % more than after synthesis, median 31 % for the nine at 20–22 %. A small design with many hold cells
+  grows most (6.1). With a cap on routed cells, stay below about two thirds of it after synthesis. A design with
+  336 000 cells after synthesis (650 000 instances with taps on 13.3 mm²) did not clear its global-routing overflow
+  in 8 h.
 - Synthesis-only code goes behind a define in `VERILOG_DEFINES`.
 - **Kept parametrised modules stop LibreLane after synthesis** with "N Unmapped Yosys instances found": its checker
   counts every `$`-named cell type, and kept sub-modules of a parametrised module are named `$paramod\...`, so each
@@ -388,7 +416,7 @@ flow's template (`tools/reference_flow/config.template.yaml`) is an example, wit
 | `ENDCAP_CELL` | `decap_3` (hd default; `ms` and `hs` use `decap_4`) | Endcaps remain decaps even with `DECAP_CELLS: []`: 1 200–1 850 cells, about 4–6 nW. Negligible, but "decap-free" is not literal. |
 | `RUN_HEURISTIC_DIODE_INSERTION: false`, `DIODE_ON_PORTS: none` | the defaults | Antenna diodes are silicon robustness (header): leave them out of a measurement; on for a tapeout (section 12). Heuristic insertion also broke legalisation at high utilisation. |
 | `RUN_ANTENNA_REPAIR: false`, `DRT_ANTENNA_REPAIR_ITERS: 0` | | Antenna violations are reported, not gated. Measurement only. In LibreLane, `RUN_ANTENNA_REPAIR` stops only the repair after global routing; a second loop after detailed routing (`DRT_ANTENNA_REPAIR_ITERS`, default 3, active whenever the PDK sets `DIODE_CELL`) checks antennas, inserts diodes and routes again. On a 28 000-cell core it inserted 1 232 diodes after routing had reached 0 violations, and the second routing started at 8 723 violations: double the routing time, cells the measurement does not want, and a risk for convergence. |
-| hold slack margins | **the defaults, raised per design when hold fails** (owner's decision, 2026-11-06): start with 0.1 ns in the repair after CTS (`PL_RESIZER_HOLD_SLACK_MARGIN`); if hold fails at any of the 9 sign-off corners, harden the same utilisation again with that margin raised in 0.1 ns steps (`harden_ladder.sh` does it, up to 0.5 ns, 5.3), and state the accepted margin with every number. `GRT_RESIZER_HOLD_SLACK_MARGIN` (0.05 ns) acts only with `RUN_POST_GRT_RESIZER_TIMING: true`, which is off by default | Hold must be met at every sign-off corner with full parasitics (6.2); a margin above that is silicon insurance, not correctness. A 0.5 ns overfix cost about 0.6 µW (8 %) in a 7–9 µW design (5.6 times the hold buffers in another). **With the defaults, hold can fail at the fast corner:** three layouts of two decoder designs (56 000 and 96 000 cells, hardened with port buffers and before remedy B) met hold at nominal tt (+0.05 to +0.12 ns) and failed at `ff_n40C_1v95` (−0.12 to −0.17 ns with maximum parasitics, 12 to 374 endpoints), and two of them also at tt with maximum parasitics (−0.01 and −0.03 ns): "met at tt" held for nominal parasitics only. With 0.5 ns margins all 9 corners passed (≥ +0.30 ns). Two cores hardened under the current settings (no port buffers, remedy B; a 570-cell SRAM22 design and the 34 000-cell adder-tree core of 1.1) met hold at all 9 corners with the defaults (+0.18 and +0.12 ns at ff), and so did four more layouts of the adder-tree core with port buffers, with and without remedies A and B (+0.125 ns worst). A latch core under the current settings (56 000 cells, 12 700 latches in rows behind 113 clock gates, 9.2) did not, at two utilisations: −0.057 and −0.089 ns at `max_ff`, also −0.02 and −0.06 ns at `nom_ff` (nominal parasitics), 11 and 17 endpoints, with +0.15 and +0.09 ns at nominal tt. A sign-off at tt only accepts a failing layout without a word. **The repairs cannot see the parasitic corners:** both resizer steps repair at all 9 `STA_CORNERS` (`RSZ_CORNERS` unset), but they estimate wires with the tech LEF's RC at every corner unless `LAYERS_RC` sets per-corner values (`set_rc.tcl`), while sign-off reads the min, nom and max SPEFs. In the failing layouts `max_ff` was 0.055–0.06 ns worse than `nom_ff`; the worst paths crossed gated clock subtrees (the worst: launch at 1.86 ns clock latency, capture at 2.51 ns). `RUN_POST_GRT_RESIZER_TIMING: true` repairs again on the global routes (setup, then hold, then legalisation and a second global routing; LibreLane calls it experimental, with possible hangs and long run times), which removes the placement-to-routing error but not that spread. On the latch core above it repaired nothing: on the global routes no path came within its 0.05 ns margin at any of the 9 corners, yet sign-off failed at ff (−0.079 ns at `max_ff`, −0.038 ns at `nom_ff`, 3 endpoints), so the global-route estimate was at least 0.09 ns optimistic even against nominal parasitics. A 0.2 ns `PL_RESIZER_HOLD_SLACK_MARGIN` passed all 9 corners on the same layout (+0.12 ns at `max_ff`, +0.38 ns at nominal tt) with 1.9 times the hold delay cells (690 instead of 361) and 0.7 % more cell area. On the 56 000-cell decoder (current settings, 20 %), which failed at `max_ff` by 0.157 ns with the defaults while the post-GRT repair found nothing, a 0.3 ns `GRT_RESIZER_HOLD_SLACK_MARGIN` passed all 9 corners (+0.154 ns at `max_ff`) with 5 861 hold buffers, and a 0.5 ns `PL_RESIZER_HOLD_SLACK_MARGIN` without the post-GRT repair passed with 8 896 (+0.311 ns); the defaults had inserted 1 563. There the global-route estimate was about 0.15–0.2 ns optimistic at `max_ff`, and the post-GRT timing repair took 72 min. Power not measured. A sparser utilisation does not fix hold (the latch core: −0.057 ns at 30 %, −0.089 ns at 20 %; −0.003 ns in a rerun of the 30 % configuration, section 11). Sign off hold at every corner (6.2). |
+| hold slack margins | **the defaults, raised per design when hold fails** (owner's decision, 2026-11-06): start with 0.1 ns in the repair after CTS (`PL_RESIZER_HOLD_SLACK_MARGIN`); if hold fails at any of the 9 sign-off corners, harden the same utilisation again with that margin raised in 0.1 ns steps (`harden_ladder.sh` does it, up to 0.5 ns, 5.3), and state the accepted margin with every number. `GRT_RESIZER_HOLD_SLACK_MARGIN` (0.05 ns) acts only with `RUN_POST_GRT_RESIZER_TIMING: true`, which is off by default | Hold must be met at every sign-off corner with full parasitics (6.2); a margin above that is silicon insurance, not correctness. A 0.5 ns overfix cost about 0.6 µW (8 %) in a 7–9 µW design (5.6 times the hold buffers in another). **With the defaults, hold can fail at the fast corner:** three layouts of two decoder designs (56 000 and 96 000 cells, hardened with port buffers and before remedy B) met hold at nominal tt (+0.05 to +0.12 ns) and failed at `ff_n40C_1v95` (−0.12 to −0.17 ns with maximum parasitics, 12 to 374 endpoints), and two of them also at tt with maximum parasitics (−0.01 and −0.03 ns): "met at tt" held for nominal parasitics only. With 0.5 ns margins all 9 corners passed (≥ +0.30 ns). Two cores hardened under the current settings (no port buffers, remedy B; a 570-cell SRAM22 design and the 34 000-cell adder-tree core of 1.1) met hold at all 9 corners with the defaults (+0.18 and +0.12 ns at ff), and so did four more layouts of the adder-tree core with port buffers, with and without remedies A and B (+0.125 ns worst). A latch core under the current settings (56 000 cells, 12 700 latches in rows behind 113 clock gates, 9.2) did not, at two utilisations: −0.057 and −0.089 ns at `max_ff`, also −0.02 and −0.06 ns at `nom_ff` (nominal parasitics), 11 and 17 endpoints, with +0.15 and +0.09 ns at nominal tt. A sign-off at tt only accepts a failing layout without a word. **The repairs cannot see the parasitic corners:** both resizer steps repair at all 9 `STA_CORNERS` (`RSZ_CORNERS` unset), but they estimate wires with the tech LEF's RC at every corner unless `LAYERS_RC` sets per-corner values (`set_rc.tcl`), while sign-off reads the min, nom and max SPEFs. In the failing layouts `max_ff` was 0.055–0.06 ns worse than `nom_ff`; the worst paths crossed gated clock subtrees (the worst: launch at 1.86 ns clock latency, capture at 2.51 ns). `RUN_POST_GRT_RESIZER_TIMING: true` repairs again on the global routes (setup, then hold, then legalisation and a second global routing; LibreLane calls it experimental, with possible hangs and long run times), which removes the placement-to-routing error but not that spread. On the latch core above it repaired nothing: on the global routes no path came within its 0.05 ns margin at any of the 9 corners, yet sign-off failed at ff (−0.079 ns at `max_ff`, −0.038 ns at `nom_ff`, 3 endpoints), so the global-route estimate was at least 0.09 ns optimistic even against nominal parasitics. A 0.2 ns `PL_RESIZER_HOLD_SLACK_MARGIN` passed all 9 corners on the same layout (+0.12 ns at `max_ff`, +0.38 ns at nominal tt) with 1.9 times the hold delay cells (690 instead of 361) and 0.7 % more cell area. On the 56 000-cell decoder (current settings, 20 %), which failed at `max_ff` by 0.157 ns with the defaults while the post-GRT repair found nothing, a 0.3 ns `GRT_RESIZER_HOLD_SLACK_MARGIN` passed all 9 corners (+0.154 ns at `max_ff`) with 5 861 hold buffers, and a 0.5 ns `PL_RESIZER_HOLD_SLACK_MARGIN` without the post-GRT repair passed with 8 896 (+0.311 ns); the defaults had inserted 1 563. There the global-route estimate was about 0.15–0.2 ns optimistic at `max_ff` (on a 10.6 mm² die with two levels of clock gates it was about 0.7 ns optimistic over the corners, 5.3), and the post-GRT timing repair took 72 min. Power not measured. A sparser utilisation does not fix hold (the latch core: −0.057 ns at 30 %, −0.089 ns at 20 %; −0.003 ns in a rerun of the 30 % configuration, section 11). Sign off hold at every corner (6.2). |
 | `*_HOLD_MAX_BUFFER_PCT` | 80 (default 50) | Hold buffers are numerous: 15 % of the cells in one design. LibreLane reports them as `design__instance__count__hold_buffer`, but only the last repair step's: with `RUN_POST_GRT_RESIZER_TIMING: true` and nothing left to repair after global routing, `final/metrics.json` said 0 for a layout with 1 563 hold buffers. Count them in the netlist (instances `hold<N>`, cells `dlygate*`). |
 | `DESIGN_REPAIR_BUFFER_INPUT_PORTS: false`, `DESIGN_REPAIR_BUFFER_OUTPUT_PORTS: false` | false for a measurement (defaults true); true for a tapeout (section 12) | One buffer per port (in LibreLane 3.0.16 the delay cell `clkdlybuf4s25_1`, 1.1). They give a stand-alone chip defined loads and drives at its pins; a block measured as a part of an SoC needs none. Their power follows the ports' activity: 1 % of the dynamic power of a 700-cell reference design with 122 ports. Without output buffers, the block's own output drivers carry the SDC's output load (`OUTPUT_CAP_LOAD`, 33.4 fF by default, 8.8): set a load that fits the block's place in the SoC, and state it. |
 | `EXTRA_EXCLUDED_CELLS: ["sky130_fd_sc_hd__clkdlybuf4s*"]` | (default none) | OpenROAD `dcf3613` picks the delay cells `clkdlybuf4s*` as ordinary buffers in design repair (1.1; OpenROAD #10622). Excluding them cut cell area 2 % on an example with nothing worse; hold repair keeps `dlygate*`. Write the list in the configuration file: through `--override-config` the quotes reach Tcl and stop the flow. Remove it when upstream fixes the buffer choice. |
@@ -440,6 +468,16 @@ hand ran 2.8 days before anyone noticed.
   - To recognise it, read the clock side of the worst hold path: a clock net of several tenths of a pF, or a slew of
     nanoseconds, marks a detour. All three global routings ended with `GRT-0115` (congestion), at about three times
     the overflow of the routing without remedy A (11 755 against 3 735).
+- **When the hold repair after global routing logs `RSZ-0064`** ("Unable to repair all hold checks within margin"),
+  read which endpoint it stalled on: a larger margin will not help that endpoint.
+  - On the decoder with two levels of clock gates (section 3) it found 9 535, 13 818 and 19 823 endpoints below its
+    0.3, 0.4 and 0.5 ns margins, and inserted only 152, 228 and 1 521 buffers.
+  - In each attempt it spent nearly all its iterations on the same endpoint and left it at an estimated +0.18 ns.
+    The larger margins only added buffers elsewhere.
+  - After detailed routing the worst slack was −0.50 ns, so the estimate was about 0.7 ns optimistic over the
+    corners. Read the clock side of that path.
+  - The three retries were a routing lottery (454, 2 and 52 violations), not monotonic in the margin, as on the
+    latch core above.
 - **A crash is not a routing failure.** A ladder that treats any failed attempt as "did not route" steps down after a
   crash: one 40/30/20 % ladder ended "nothing converged" after 16 minutes of segmentation faults, and the core later
   routed at 40 %. Stop (or rerun the same utilisation) on a crash; step down only on a routing result. Crashes
@@ -606,6 +644,12 @@ it is characterised at −40 °C.
     the total by 8.5 % (500 bins of one session; that layout needed the 0.4 ns hold retry).
   - A delay cell behind a flip-flop toggles at most once per clock. Where a design has short register loops and
     timing to spare, consider putting the delay there yourself.
+- **One clock gate for a whole register file gives every stored bit a hold cell.** A bit that keeps its value loops
+  from Q through the write multiplexer back to D. With the 0.25 ns clock uncertainty plus a 0.3 ns repair margin, the
+  repair put a `dlygate4sd3` on 6 159 of 6 176 such loops behind one `dlclkp_1`: 6 669 hold cells in all, 17 % of
+  a 39 000-cell design and 7 % of its power, mostly leakage, although they never switch while it decodes. A gate per
+  word avoids the loop but makes many small gated nets (section 3). Only the first side was measured, and only at
+  that margin; the default 0.1 ns margin was not.
 - Any SDC change means hardening again. Removing a latch waiver added 53 hold buffers to one design and 930 to
   another.
 
@@ -714,6 +758,14 @@ Check clock latency and skew after routing, not only slack.
 
 **7.4 Capacity, runtime and the alternatives.**
 - 5 000 real-time bins of a 100 000-cell design took 4–9.5 h per session including power.
+- **Icarus: thousands of single-bit terms on one wide bus make RTL slow.** Three designs whose simulation views
+  built constant tables as one-bit ORs over a wide vector bus (about 29 000 to 140 000 terms) simulated their RTL
+  slower than their own synthesised netlist: one took 110 h against 36 h over three sessions. Eleven other designs
+  ran their RTL as fast as the netlist or faster, mostly 2 to 5 times. The likely cause is that Icarus wakes every
+  reader of a vector net when any of its bits changes. Reproduced on a synthetic test (2026-12-23): 19 200 single-bit
+  terms on a 4 096-bit bus ran 8 times slower than the same 64 outputs written as `|(bus & MASK)` (2.1 against
+  0.25 s, the same results). Write such tables with a mask and a reduction per output, or with one scalar net per
+  line, and time a few thousand steps before a long run.
 - **The community treats Icarus SDF simulation as limited.** caravel-cocotb refuses Icarus for SDF-annotated
   gate-level runs and uses CVC or VCS; Open MPW sign-off used CVC (iverilog #746). Our Icarus flow is a measurement
   tool, validated by the bit-exact comparison and zero annotation errors, not a timing sign-off.
@@ -1050,9 +1102,17 @@ of it is set up or verified on the reference installation yet:
 - the full LibreLane flow, not only up to `STAPostPNR` (Magic and KLayout streamout, DRC, LVS), and the shuttle's `cf`
   tools
   (`pip install cf-precheck`; `cf init`, `cf setup`, `cf gpio-config`, which is required before precheck);
-- what `cf precheck` checks: XOR against the golden wrapper, top-cell name, metal density, KLayout FEOL/BEOL/off-grid/
-  zero-area, spike, illegal cell names, OEB (with the CVC electrical checker), power grid and LVS; Magic DRC is
+- what `cf precheck` checks (cf-precheck 1.4.0, 2026-12-04): top-cell name, the GPIO defines in
+  `user_defines.v`, power grid, metal density, XOR against the golden wrapper, KLayout FEOL, BEOL, off-grid, metal
+  clear-area density, pin labels over drawing and zero-area cells, spike, illegal cell names, OpenRAM macros (below),
+  OEB (with the CVC electrical checker), LVS, and since 1.4.0 the ROM images of designs that use the `CF_ROM_SYNC`
+  IP. Its sky130 DRC decks follow `sky130-drc-regression-tests` (2026.11.05_01.00 since 1.4.0). Magic DRC is
   optional, and **timing is not checked**;
+- **OpenRAM macros are refused** since cf-precheck 1.3.8 (2026-12-01): a GDS cell named `sky130_sram_*` or with
+  `openram` in its name fails the design. 1.4.0 exempts by exact name the four cells that SRAM22 reuses as replica
+  columns (`sky130_fd_bd_sram__openram_sp_cell_opt1_replica_ce`, `..._opt1_replica_cell`, `..._opt1a_cell`,
+  `..._opt1a_replica_ce`). The fixed view of `sram22_2048x32m8w8` (16 820 cells) holds exactly these four and no
+  other matching name, so it passes this check; the precheck's DRC and LVS on it are not tested yet;
 - RTL and gate-level full-chip simulation of the wrapper, with the wrapper's pin order matching the template;
 - physical sign-off: Magic and KLayout DRC, netgen LVS, antenna check and repair (diodes on ports), density fill,
   decaps, IR drop; port buffers (5.1). Two open LibreLane issues touch the antenna repair of 3.0.0 to 3.0.17, and so
@@ -1067,7 +1127,13 @@ of it is set up or verified on the reference installation yet:
 - SRAM22 for tapeout: DRC waivers for the macro internals, a justification for any data-output slew waiver, the
   `prBoundary` and `OBS` fixes checked against the precheck;
 - min/max SDF gate-level simulation at the sign-off corners;
-- shuttle-specific PDK, LibreLane and precheck versions, separate from the measurement flow's pins.
+- shuttle-specific PDK, LibreLane and precheck versions, separate from the measurement flow's pins. ChipFoundry's
+  OpenFrame template (`chipfoundry/openframe_user_project`, `main` of 2026-12-02) pins open_pdks `3e0e31d` (LVS:
+  `6d4d117`), fetched with ciel, its LibreLane fork `chipfoundry/openlane-2` at tag `CI2511`, and the harness tag
+  `CC2509` for sky130A. It runs LibreLane in Docker by default, or with `nix run` (`LIBRELANE_USE_NIX=1`). The
+  precheck needs KLayout, Magic and Netgen on `PATH`, and `cvc_rv` for its OEB check, which LibreLane 3.0.16's Nix
+  shell lacks. None of this is installed on the reference installation yet (it has no Docker), and the pins of the
+  2027 shuttles are not published.
 
 When tapeout work verifies any of this, report it through the inbox; it will get its own section or notes file.
 
@@ -1115,3 +1181,4 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 | 6.23 | 2026-12-01 | monthly review, upstream: the two PRs for OpenROAD #11653 were merged after the `26Q4` tag, so LibreLane 3.1's OpenROAD lacks them (5.1); with macro SPEFs, read the annotation report of `STAPostPNR` (LibreLane #1075: 3.1's pre-releases lose the top level's SPEF; 6.2); two open LibreLane issues in the antenna repair of 3.0.x, for tapeouts (#1070, #1071; 12) |
 | 6.24 | 2026-12-01 | monthly review, from the projects (each checked against its logs): memory of the measurement job and of hardening by cell count, LibreLane's `*.process_stats.json` (0); OpenROAD buffers a very-high-fanout net as a chain (3); the clock-gate count after synthesis can be lower than the RTL's, and a bare `abc -liberty` probe maps onto isolation cells (4); a setup failure is not a routing failure, a cancelled ladder leaves only `ladder_attempts.tsv`, run times of the repairs after global routing (5.3); unclocked registers pass every slack check (6.2) |
 | 6.25 | 2026-12-21 | from the inbox, checked: read tool versions from stdout only (parallel `nix develop` prints to stderr), `head` under `pipefail` (1); the design repair after global routing can use up the hold margin (5.3) |
+| 6.26 | 2026-12-23 | from the inbox, checked: CPU contention counts in wall-clock limits (0); many small flip-flop gates in two levels failed hold on a large die (3); a stalled hold repair after global routing (`RSZ-0064`) and a 0.7 ns optimistic estimate (5.3, 5.1); one gate per register file gives every bit a hold cell (6.1); routed cells 1.25–1.5× synthesis (4); Icarus single-bit terms on wide buses, reproduced (7.4); precheck 1.4.0, OpenRAM refusal and the SRAM22 exemption, the OpenFrame template pins (12) |
