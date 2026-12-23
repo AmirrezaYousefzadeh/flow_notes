@@ -16,14 +16,18 @@ cells and clock gates only. The limits are those of the run (the SDC's `MAX_TRAN
 default, and its maximum capacitance, 0.2 pF by default); pins below them are not seen.
 
 The warning: at a timing check after CTS and before detailed routing, a clock-tree pin over 1.2 times the slew limit
-(0.9 ns by default), or a clock net over 1.5 times the capacitance limit (0.3 pF). Pins a little over the limits are
-common in layouts that meet hold (a clock root input at 0.77 ns, clock nets at 0.21-0.24 pF), and an SRAM22 clock pin
-cannot meet its own limit at every corner (notes 9.1): they are listed but do not warn. Calibrated on 23 sky130
-layouts (2026-12-23). It warned in all 5 that failed hold through slow clock nets (a clock net detoured by global
-routing, two attempts, 1.4 ns and 0.36 pF; clock gates with 1.1-1.3 ns inputs, three attempts), each time after
-global routing, hours before the failure. It gave no warning in the 16 that met hold, and none in one that failed
-hold by 42 ps for another reason (weaker clock-tree buffers, slews within the limits): it does not catch every hold
-failure. It also warned in one attempt that a routing watchdog stopped.
+(0.9 ns by default), or a clock net over 1.5 times the capacitance limit (0.3 pF), or an SRAM22 clock pin over twice
+its own limit (0.7 ns; that pin cannot meet its limit at every corner, notes 9.1). Pins a little over the limits are
+common in layouts that meet hold (a clock root input at 0.77 ns, clock nets at 0.21-0.24 pF): they are listed but do
+not warn.
+
+The thresholds are fitted, not tested: on 23 sky130 layouts (2026-12-23) the slew factor was raised from 1 to 1.2 to
+silence the one layout that met hold with a pin just over the limit. With them, it warned in all 5 layouts that failed
+hold through slow clock nets, after global routing. These are two designs: a clock net detoured by global routing
+(two attempts; 1.4 ns and 0.36 pF; 70 min before each attempt ended) and clock gates with slow inputs (three
+attempts; clock pins at 1.1-1.4 ns; 2.3 to 3.2 h before each ended). It gave no warning in the 16 that met hold, and
+none in one that failed hold by 42 ps for another reason (weaker clock-tree buffers, slews within the limits): it
+does not catch every hold failure. It also warned in one attempt that a routing watchdog stopped.
 
 Usage: check_clock_nets.py <run dir> [--top N] [--fail] [--slew-factor F] [--cap-factor F]
   --top N           list at most N pins per step and kind (default 10)
@@ -192,10 +196,10 @@ def main():
             print(f"   {kind}: {len(hits)} clock-tree pins over the limit ({gates} clock-gate inputs); "
                   f"{data} data pins over it, not listed")
             for value, limit, pin, cell, what in hits[:a.top]:
-                note = " (notes 9.1)" if what == "macro clock" else ""
+                note = " (notes 9.1; warns above twice its limit)" if what == "macro clock" else ""
                 print(f"      {value:8.3f} {unit} (limit {limit:g})  {pin}  {cell}, {what}{note}")
             factor = a.slew_factor if kind == "slew" else a.cap_factor
-            if not signoff and any(h[4] != "macro clock" and h[0] > factor * h[1] for h in hits):
+            if not signoff and any(h[0] > (2.0 if h[4] == "macro clock" else factor) * h[1] for h in hits):
                 early = True
     if early:
         print(f"WARNING: clock-tree slews over {a.slew_factor:g} times the limit, or clock nets over {a.cap_factor:g} "

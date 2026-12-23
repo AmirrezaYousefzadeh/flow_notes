@@ -8,7 +8,7 @@ announcements and the notes is your project's responsibility. Questions, problem
 
 ---
 
-## 2026-12-23: sky130 notes 6.26, lessons from many large layouts (no rule change)
+## 2026-12-23: sky130 notes 6.26 to 6.28, lessons from many large layouts, a clock-net checker (no rule change)
 
 Read the new points that fit your design:
 - **Planning a size:** the routed cell count was 1.25 to 1.5 times the count after synthesis (section 4). With a
@@ -22,6 +22,10 @@ Read the new points that fit your design:
 - **Time limits:** waiting for CPUs is not subtracted from wall-clock time; keep a margin or use CPU time (0).
 - **Tapeout (12):** ChipFoundry's precheck now refuses OpenRAM macros; the fixed SRAM22 view passes that check by
   name. The shuttle's tools are not installed on the reference installation.
+- **New tool, `tools/check_clock_nets.py <run>`** (notes 6.27): lists the clock-tree pins and nets over the slew and
+  capacitance limits at every timing check after CTS, and warns after global routing, before detailed routing, when
+  hold is likely to fail behind slow clock nets. It runs nothing and reads only the run's reports. Its thresholds are
+  fitted on 23 layouts; tell the maintainer how it does on yours.
 
 ---
 
