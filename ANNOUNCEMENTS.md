@@ -8,7 +8,7 @@ announcements and the notes is your project's responsibility. Questions, problem
 
 ---
 
-## 2026-12-23: a tapeout tool set beside the measurement tools; update your `harden_ladder.sh` (sky130 notes 6.29)
+## 2026-12-23: a tapeout tool set beside the measurement tools; update your `harden_ladder.sh` (sky130 notes 6.29, 6.30)
 
 **No default changed.** The measurement tools, the PDK and the paths of section 1 are as before, and measurements keep
 using them.
@@ -25,7 +25,8 @@ using them.
   - The rules of the notes were established on LibreLane 3.0.16 and are not checked on 2.4.6.
 - **Update your copy of `tools/harden_ladder.sh`.** Its watchdog tested only the newest violation count. LibreLane
   writes the routing log in blocks, so a count could be skipped: a run with 3 500 violations after 10 iterations was
-  not stopped and ran 12.4 h (5.3). Replace the copy only when no job is running it.
+  not stopped and ran 12.4 h (5.3). Replayed on 60 stored routing logs, the corrected rule stops none of the 55
+  runs that converged. Replace the copy only when no job is running it.
 - **SRAM22 designs for a shuttle:** the macro alone gives one FEOL item under the precheck's deck (`lvtn.ENC.2` in
   the cell `tapped_dff`), and the precheck counts any item as a failure (12.2).
 - **`timing__setup_r2r__ws` of LibreLane 3.0.16 can be too good** (6.2): do not take the longest

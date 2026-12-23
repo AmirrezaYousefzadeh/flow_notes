@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.29, last updated 2026-12-23.** The full history is in "Version history" at the end.
+**Version 6.30, last updated 2026-12-23.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -187,9 +187,9 @@ in `validation/`), with its paths: elsewhere, substitute your own. `ANNOUNCEMENT
     line, `cmd` gets SIGPIPE on its next write, and the assignment takes the pipeline's status (`iverilog -V` did).
     `sed -n 1p` reads to the end and is safe.
 - **Submit jobs from a clean shell.** The job queue hands the submitting shell's environment to the job. After a
-  shell had sourced the OSS CAD Suite's environment script, 13 synthesis jobs submitted from it stopped within 30 s:
-  LibreLane's Python in the Nix shell ended with `ModuleNotFoundError: No module named 'encodings'` (2026-12-23,
-  reported by a project; the mechanism was not traced). Call the suite's programs by their full path instead of
+  shell had sourced the OSS CAD Suite's environment script, a job submitted from it ended within 30 s: in all 13 of
+  its synthesis runs LibreLane's Python in the Nix shell stopped with `ModuleNotFoundError: No module named
+  'encodings'` (2026-12-23, reported by a project; the mechanism was not traced). Call the suite's programs by their full path instead of
   sourcing its environment. A wrapper that starts one Python from another Python's shell should unset `PYTHONPATH`
   and `PYTHONHOME` first, as `tools/cf_precheck.sh` does.
 Folders that were moved keep absolute symlinks to old locations, and old scripts may still name a home-directory
@@ -453,9 +453,10 @@ hand ran 2.8 days before anyone noticed.
   6, 3 000 after 10), when no iteration finishes for 12 h, or after 36 h in total. **Test every iteration's count,
   not only the newest:** LibreLane writes a step's log in 8 kB blocks, about four routing iterations at a time on a
   36 000-instance core, so a watchdog that polls the log sees the counts arrive in groups. `harden_ladder.sh`
-  tested only the newest count until 2026-12-23. It saw 8 iterations and then 12, and never the 10th count: a run
-  with 3 500 violations after 10 iterations and 2 473 after 11 was not stopped. Copies of the tool from before that
-  date have the defect. **Do not count time the job spent
+  tested only the newest count until 2026-12-23, and a run with 3 500 violations after 10 iterations and 2 473
+  after 11 was not stopped: replayed in 8 kB blocks, its log shows 8 counts and then 12, never the 10th alone.
+  Copies of the tool from before that date have the defect. Replayed on 60 stored routing logs, the corrected rule
+  stops none of the 55 runs that reached zero violations. **Do not count time the job spent
   frozen by the queue** (section 0): the queue freezes the watchdog together with the router, so on resuming the
   watchdog sees hours without an iteration and kills a healthy run (it happened after a 7-hour freeze). Compare the
   time between two polls with the poll interval and shift the reference times by the difference. Stop the run by its
@@ -464,9 +465,12 @@ hand ran 2.8 days before anyone noticed.
   congested global route, `GRT-0115`) fell to 1 011 violations after 17 iterations, then stayed at 415 for seven
   iterations and at 321 for five. Single iterations took up to 67 min, and it was cancelled after 12.4 h in its
   50th iteration of 64. The same design at 40 % routed and passed in 19 min. With every count tested, the
-  10-iteration limit stops this run within the first hour of routing. A run that passes the limits and then stalls
-  is still not caught: there is no plateau rule yet. For small cores, set `WD_MAX_H` (whole hours) to a few times
-  the expected run time.
+  10-iteration limit stops this run about an hour into routing. A run that passes the limits and then stalls is
+  still not caught: there is no plateau rule yet. The 55 stored runs that converged show what such a rule may not
+  do: seven still had violations after 25 iterations (the last reached zero at iteration 43), and stretches without
+  a new best count occur at low counts (the longest: 9 iterations at 1 violation). "No new best for 3 or 5
+  iterations while above 100 violations" stops none of the 55, and this run at iteration 26 or 28. For small
+  cores, set `WD_MAX_H` (whole hours) to a few times the expected run time.
 - **Utilisation ladder:** try utilisations from dense to sparse and accept the first attempt that passes 5.2. State
   the steps, and report the accepted utilisation with every energy number, since utilisation changes wire length and
   power.
@@ -1189,7 +1193,8 @@ What cost a failed run, so that you do not repeat it elsewhere:
   vccd1". With 8.3.471 and 1.5.272 the result is "Circuits match uniquely". Which of the two tools makes the
   difference was not separated.
 - **The precheck's scripts need GNU awk.** Where `awk` is mawk (Ubuntu's default), LVS logs "function gensub never
-  defined" and the output-enable check "syntax error at or near {", and both fail.
+  defined" and the output-enable check "syntax error at or near {". Both checks failed in that run, but its Magic
+  and Netgen were the wrong versions too, so the share of awk in the failure was not separated.
 - **cf-precheck 1.4.0 starts KLayout with one thread per CPU of the machine** (`thr=os.cpu_count()`), whatever the
   job declared. The wrapper sets the count (`CF_PRECHECK_THREADS`, else the queue's `JOBQ_THREADS`, else 2) and
   runs the FEOL check with one thread, as upstream's pending 1.4.1 does: KLayout races in deep-mode polygon checks
@@ -1291,3 +1296,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.27 | 2026-12-23 | new `tools/check_clock_nets.py` (owner's decision): lists the clock-tree pins and nets over the limits at every timing check after CTS and warns before detailed routing; thresholds fitted on 23 layouts (3, 5.3) |
 | 6.28 | 2026-12-23 | corrections: the checker flagged clock-gate inputs or register clock pins, 2.3–3.2 h and 70 min before the attempts ended (3, 5.3); the median growth is 32 % over ten layouts (4); the logs cannot separate the load's share of the 50 min (0); `check_clock_nets.py` is a diagnostic, not a checklist item |
 | 6.29 | 2026-12-23 | a tapeout tool set beside the measurement tools (owner's decision): the shuttle template's PDK and LibreLane, cf-precheck with the image's Magic and Netgen, cvc_rv; smoke-tested, all 14 precheck checks pass on upstream's CI project (12.1). From the inbox, checked: SRAM22 gives one FEOL item under the precheck's decks (12.2); `harden_ladder.sh` tested only the newest violation count and missed a run, fixed; a routing that settles at a few hundred violations (5.3); `timing__setup_r2r__ws` can be too good (6.2); submit jobs from a clean shell (1) |
+| 6.30 | 2026-12-23 | corrections and one replay: the corrected watchdog rule stops none of 55 stored runs that converged, and what a plateau rule may not do (5.3); the skipped count is shown by a replay of the log; the awk errors were not separated from the Magic and Netgen versions (12.1); one job with 13 failed synthesis runs (1) |
