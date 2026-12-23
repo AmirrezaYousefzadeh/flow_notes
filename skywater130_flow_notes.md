@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.26, last updated 2026-12-23.** The full history is in "Version history" at the end.
+**Version 6.27, last updated 2026-12-23.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -346,8 +346,9 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     were not tried, nor a larger margin after CTS; whether they close such a case is not known. Each attempt took
     7 to 8 h.
 
-  Prefer fewer, larger gates (the fan-out rule above). With many small ones, read the clock side of the worst hold
-  paths after the first attempt (5.3).
+  Prefer fewer, larger gates (the fan-out rule above). With many small ones, run `tools/check_clock_nets.py` on the
+  run: it flagged the slow gate inputs of all three attempts after global routing (1.1–1.3 ns at tt), hours before
+  the hold failure. Then read the clock side of the worst hold paths (5.3).
 - **Mind the names that hierarchy creates.** `(* keep_hierarchy *)` modules and generate blocks become escaped names
   with dots and slashes in the routed netlist. That is allowed, but then you must use the renaming of section 5.4.
 - **No unintended latches.** Check that the latch and flip-flop counts after synthesis equal what the RTL declares.
@@ -466,7 +467,9 @@ hand ran 2.8 days before anyone noticed.
     routed it at 0.09 pF and passed (+0.092 ns at `max_ff`). The retry helped by changing the routing, not by its
     margin, and every retry added hold buffers everywhere (996, 1 715, 2 664).
   - To recognise it, read the clock side of the worst hold path: a clock net of several tenths of a pF, or a slew of
-    nanoseconds, marks a detour. All three global routings ended with `GRT-0115` (congestion), at about three times
+    nanoseconds, marks a detour. Earlier, `tools/check_clock_nets.py <run>` lists the clock-tree pins and nets over
+    the limits at every timing check after CTS; it flagged this net after global routing (1.4 ns and 0.36 pF at tt),
+    before detailed routing. All three global routings ended with `GRT-0115` (congestion), at about three times
     the overflow of the routing without remedy A (11 755 against 3 735).
 - **When the hold repair after global routing logs `RSZ-0064`** ("Unable to repair all hold checks within margin"),
   read which endpoint it stalled on: a larger margin will not help that endpoint.
@@ -1038,6 +1041,7 @@ and `hvl` (1.1).
 | latches and flip-flops after synthesis | the numbers the RTL declares |
 | routing DRC errors, power-grid violations | 0, 0 |
 | clock gates without a clock input after CTS (`check_clock_gates.py`, LibreLane's disconnected-pins checker) | 0 (9.2) |
+| clock-tree pins over the limits before detailed routing (`tools/check_clock_nets.py <run>`, after global routing) | no warning; otherwise expect hold failures behind them (3, 5.3) |
 | post-route slew violations at nominal tt (`design__max_slew_violation__count__corner:nom_tt_025C_1v80`) | no jump against the previous flow or version (a jump: weak buffer trees, 1.1) |
 | setup and hold at the sign-off corners, with every net's parasitics | met |
 | gate-level outputs against RTL outputs | bit-exact over the whole window |
@@ -1182,3 +1186,4 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 | 6.24 | 2026-12-01 | monthly review, from the projects (each checked against its logs): memory of the measurement job and of hardening by cell count, LibreLane's `*.process_stats.json` (0); OpenROAD buffers a very-high-fanout net as a chain (3); the clock-gate count after synthesis can be lower than the RTL's, and a bare `abc -liberty` probe maps onto isolation cells (4); a setup failure is not a routing failure, a cancelled ladder leaves only `ladder_attempts.tsv`, run times of the repairs after global routing (5.3); unclocked registers pass every slack check (6.2) |
 | 6.25 | 2026-12-21 | from the inbox, checked: read tool versions from stdout only (parallel `nix develop` prints to stderr), `head` under `pipefail` (1); the design repair after global routing can use up the hold margin (5.3) |
 | 6.26 | 2026-12-23 | from the inbox, checked: CPU contention counts in wall-clock limits (0); many small flip-flop gates in two levels failed hold on a large die (3); a stalled hold repair after global routing (`RSZ-0064`) and a 0.7 ns optimistic estimate (5.3, 5.1); one gate per register file gives every bit a hold cell (6.1); routed cells 1.25–1.5× synthesis (4); Icarus single-bit terms on wide buses, reproduced (7.4); precheck 1.4.0, OpenRAM refusal and the SRAM22 exemption, the OpenFrame template pins (12) |
+| 6.27 | 2026-12-23 | new `tools/check_clock_nets.py` (owner's decision): lists the clock-tree pins and nets over the limits at every timing check after CTS and warns before detailed routing; calibrated on 23 layouts (3, 5.3, checklist 10) |
