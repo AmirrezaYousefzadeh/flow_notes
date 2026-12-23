@@ -112,6 +112,23 @@ name is 2 characters longer (`flow_notes` → `openpdk_flow`, same parent folder
 directories as long as before, but the designs' own files now have longer paths. The stored sets were not hardened
 again after the move, so a rerun may differ from them in a tie.
 
+## The tapeout tool set: smoke test (2026-12-23)
+
+The tapeout tool set (sky130 notes 12.1) is not part of the reference set, and no result of it is stored here.
+`run_tapeout_check.sh` checks it on public projects, which its `fetch` step clones into `work_tapeout/`:
+
+| step | what runs | result on 2026-12-23 (2 threads each) |
+|---|---|---|
+| `smoke` | LibreLane 2.4.6's built-in example with open_pdks `3e0e31d` | passed, 1.5 min |
+| `timer` | the shuttle template's example macro `user_proj_timer` with the template's configuration, whole flow | 9 659 instances, setup +12.9 ns, hold +0.43 ns, no DRC, LVS, XOR or antenna item, 5 min |
+| `precheck` | cf-precheck 1.4.0, all 14 default checks, on the OpenFrame project that upstream's CI checks (`d-m-bailey/openframe_user_project-cf`, `b64a83d`) | 14 of 14 pass, 2.5 min |
+| `precheck` with `PROJECT=template` | the same on the template as shipped (`0f56ea6`) | 14 of 14 pass, 3 min |
+| `feol <gds>` | the precheck's FEOL deck on one layout, one thread | the fixed SRAM22 macro: 1 item (`lvtn.ENC.2`), 3.5 min |
+
+With the Magic 8.3.489 and Netgen 1.5.278 of the LibreLane shell, LVS and the output-enable check failed on both
+projects; they pass with the 8.3.471 and 1.5.272 of the precheck's image. This is a smoke test: the set runs and
+reproduces upstream's own test. It is not a validation, and no design of the reference set was hardened with it.
+
 ## Previous procedure
 
 Until 2026-10-29 only the SRAM22 design was validated, with a private copy of its project's flow (`neat_ref/`, not in

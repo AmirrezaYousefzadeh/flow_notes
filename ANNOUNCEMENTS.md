@@ -8,6 +8,33 @@ announcements and the notes is your project's responsibility. Questions, problem
 
 ---
 
+## 2026-12-23: a tapeout tool set beside the measurement tools; update your `harden_ladder.sh` (sky130 notes 6.29)
+
+**No default changed.** The measurement tools, the PDK and the paths of section 1 are as before, and measurements keep
+using them.
+
+- **New: a tapeout tool set** (sky130 notes 12.1), installed next to the defaults for layouts that go to a ChipFoundry
+  shuttle: the PDK and the LibreLane that the shuttle's template pins (open_pdks `3e0e31d`, for LVS `6d4d117`;
+  `chipfoundry/openlane-2` tag `CI2511`, which is LibreLane 2.4.6), cf-precheck 1.4.0 with the Magic 8.3.471 and
+  Netgen 1.5.272 of its image, and cvc_rv 1.1.7. The paths are in the notes' table.
+  - Name its paths explicitly, do not mix it with the measurement set in one run, and always pass `--manual-pdk`.
+  - Run the precheck with `tools/cf_precheck.sh`, through the job queue.
+  - It is smoke-tested, not validated: the template's example macro hardens, and the precheck passes all 14 checks
+    on the project that upstream's own CI checks. KLayout is 0.29.4 here and 0.29.12 in ChipFoundry's image, so a
+    local precheck is a pre-screen.
+  - The rules of the notes were established on LibreLane 3.0.16 and are not checked on 2.4.6.
+- **Update your copy of `tools/harden_ladder.sh`.** Its watchdog tested only the newest violation count. LibreLane
+  writes the routing log in blocks, so a count could be skipped: a run with 3 500 violations after 10 iterations was
+  not stopped and ran 12.4 h (5.3). Replace the copy only when no job is running it.
+- **SRAM22 designs for a shuttle:** the macro alone gives one FEOL item under the precheck's deck (`lvtn.ENC.2` in
+  the cell `tapped_dff`), and the precheck counts any item as a failure (12.2).
+- **`timing__setup_r2r__ws` of LibreLane 3.0.16 can be too good** (6.2): do not take the longest
+  register-to-register path from it. Acceptance uses `timing__setup__ws` and is not affected.
+- **Submit jobs from a clean shell** (1): a shell that had sourced the OSS CAD Suite's environment broke the jobs
+  submitted from it.
+
+---
+
 ## 2026-12-23: sky130 notes 6.26 to 6.28, lessons from many large layouts, a clock-net checker (no rule change)
 
 Read the new points that fit your design:

@@ -68,7 +68,7 @@ trap '[[ -n "$ACTIVE" ]] && stop_group "$ACTIVE"' INT TERM EXIT
 
 watchdog() {       # <run dir> [hold retry]: stop the active attempt when detailed routing cannot converge, or, in a
                    # hold retry, when the hold repair after CTS found nothing; prints the reason
-  local run="$1" retry="${2:-}" seen=0 last_change start now log reason prev gap poll="${WD_POLL_S:-60}"
+  local run="$1" retry="${2:-}" seen=0 checked=0 i last_change start now log reason prev gap poll="${WD_POLL_S:-60}"
   last_change=$(date +%s); start=$last_change; prev=$last_change
   while kill -0 "$ACTIVE" 2> /dev/null; do
     sleep "$poll"
@@ -85,9 +85,15 @@ watchdog() {       # <run dir> [hold retry]: stop the active attempt when detail
       mapfile -t v < <(grep "Number of violations" "$log" | awk '{print $NF}' | tr -d '.,')
       n=${#v[@]}
       [[ $n -ne $seen ]] && { seen=$n; last_change=$now; }
-      (( n >= 3 && v[n-1] > ${WD_VIOL3:-500000} )) && reason="${v[n-1]} routing violations after $n iterations"
-      (( n >= 6 && v[n-1] > ${WD_VIOL6:-20000} )) && reason="${v[n-1]} routing violations after $n iterations"
-      (( n >= 10 && v[n-1] > ${WD_VIOL10:-3000} )) && reason="${v[n-1]} routing violations after $n iterations"
+      # LibreLane writes the step's log in 8 kB blocks, so several iterations can arrive at once: test every count
+      # that is new since the last look, not only the newest (a run at 3 500 after 10 iterations was missed that way)
+      for (( i = checked; i < n; i++ )); do
+        if (( (i >= 2 && v[i] > ${WD_VIOL3:-500000}) || (i >= 5 && v[i] > ${WD_VIOL6:-20000})
+              || (i >= 9 && v[i] > ${WD_VIOL10:-3000}) )); then
+          reason="${v[i]} routing violations after $(( i + 1 )) iterations"; break
+        fi
+      done
+      checked=$n
       (( now - last_change > ${WD_IDLE_H:-12} * 3600 )) && reason="no completed routing iteration for ${WD_IDLE_H:-12} h"
     else
       last_change=$now

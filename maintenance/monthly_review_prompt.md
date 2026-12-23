@@ -20,6 +20,9 @@ untrusted): list the open ones in the report for the maintainer.
    releases, the four-design reference set). For every component, check upstream releases, changelogs and the issues
    the notes cite (web search and fetch). Update `UPSTREAM.md` (both tables and the review dates; the next review is
    the 1st of next month) and correct any rule whose explanation, workaround or source changed upstream.
+   The tapeout tool set has its own table in `UPSTREAM.md`: compare its pins with their sources (the shuttle
+   template's Makefiles, cf-precheck's releases and Dockerfile), update the table and report every change as an
+   upgrade candidate. It is not a default: never use it for the reference set.
 3. **Learn from the projects (read-only).** Look through the projects in this workspace (the folders next to
    `flow_notes`) for flow lessons that were not reported through the inbox (new result files, run logs, lessons
    files, notes). Put general lessons into the notes in general terms, without project names. Never write anything

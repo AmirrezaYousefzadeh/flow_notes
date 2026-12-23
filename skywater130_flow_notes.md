@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.28, last updated 2026-12-23.** The full history is in "Version history" at the end.
+**Version 6.29, last updated 2026-12-23.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -9,7 +9,8 @@ SNN cores. Most of the problems below fail **silently**: the flow runs to the en
 is wrong. Section 10 is the checklist every measurement must pass. ASAP7 has its own notes: `ASAP7_flow_notes.md` in
 this folder.
 
-These notes are for **measuring** power, energy, area and timing. They do not describe a tapeout flow (section 12).
+These notes are for **measuring** power, energy, area and timing. They do not describe a tapeout flow; section 12
+lists the separate tapeout tool set of the reference installation and what a tapeout needs beyond it.
 
 **Measurement or tapeout: which rules apply.** The rules here are of two kinds.
 - **Correctness of the number** (always required): the layout must be legal and meet setup and hold at the sign-off
@@ -74,7 +75,7 @@ Contents:
 9. Special cases: the SRAM22 macro, latch memories, other libraries and PDKs
 10. Checklist for every measurement
 11. Reproducibility of the numbers (and of trained networks)
-12. Not covered: tapeout
+12. Tapeout: the installed tool set, and what is not covered
 
 ---
 
@@ -185,6 +186,12 @@ in `validation/`), with its paths: elsewhere, substitute your own. `ANNOUNCEMENT
   - **Under `set -o pipefail`, `v=$(cmd 2>&1 | head -n 1)` can fail without a message:** `head` exits after one
     line, `cmd` gets SIGPIPE on its next write, and the assignment takes the pipeline's status (`iverilog -V` did).
     `sed -n 1p` reads to the end and is safe.
+- **Submit jobs from a clean shell.** The job queue hands the submitting shell's environment to the job. After a
+  shell had sourced the OSS CAD Suite's environment script, 13 synthesis jobs submitted from it stopped within 30 s:
+  LibreLane's Python in the Nix shell ended with `ModuleNotFoundError: No module named 'encodings'` (2026-12-23,
+  reported by a project; the mechanism was not traced). Call the suite's programs by their full path instead of
+  sourcing its environment. A wrapper that starts one Python from another Python's shell should unset `PYTHONPATH`
+  and `PYTHONHOME` first, as `tools/cf_precheck.sh` does.
 Folders that were moved keep absolute symlinks to old locations, and old scripts may still name a home-directory
 workspace that no longer exists. Check links with `find -xtype l` and grep for the old
 path: a broken link to a liberty file makes a macro silently disappear from the power analysis.
@@ -443,11 +450,23 @@ hand ran 2.8 days before anyone noticed.
 - **Never start a hardening by hand.** Run every hardening, one-off experiments included, through a script under
   the job queue (section 0) with the routing watchdog active.
 - **Watchdog:** stop the run when the violation count stays high (more than 500 000 after 3 iterations, 20 000 after
-  6, 3 000 after 10), when no iteration finishes for 12 h, or after 36 h in total. **Do not count time the job spent
+  6, 3 000 after 10), when no iteration finishes for 12 h, or after 36 h in total. **Test every iteration's count,
+  not only the newest:** LibreLane writes a step's log in 8 kB blocks, about four routing iterations at a time on a
+  36 000-instance core, so a watchdog that polls the log sees the counts arrive in groups. `harden_ladder.sh`
+  tested only the newest count until 2026-12-23. It saw 8 iterations and then 12, and never the 10th count: a run
+  with 3 500 violations after 10 iterations and 2 473 after 11 was not stopped. Copies of the tool from before that
+  date have the defect. **Do not count time the job spent
   frozen by the queue** (section 0): the queue freezes the watchdog together with the router, so on resuming the
   watchdog sees hours without an iteration and kills a healthy run (it happened after a 7-hour freeze). Compare the
   time between two polls with the poll interval and shift the reference times by the difference. Stop the run by its
   process group (start it with `setsid`, signal the group): `pkill -P` misses the grandchildren under `nix develop`.
+- **A routing that settles at a few hundred violations passes every limit.** That run (50 % utilisation, after a
+  congested global route, `GRT-0115`) fell to 1 011 violations after 17 iterations, then stayed at 415 for seven
+  iterations and at 321 for five. Single iterations took up to 67 min, and it was cancelled after 12.4 h in its
+  50th iteration of 64. The same design at 40 % routed and passed in 19 min. With every count tested, the
+  10-iteration limit stops this run within the first hour of routing. A run that passes the limits and then stalls
+  is still not caught: there is no plateau rule yet. For small cores, set `WD_MAX_H` (whole hours) to a few times
+  the expected run time.
 - **Utilisation ladder:** try utilisations from dense to sparse and accept the first attempt that passes 5.2. State
   the steps, and report the accepted utilisation with every energy number, since utilisation changes wire length and
   power.
@@ -667,6 +686,17 @@ can go either way. For a flat netlist with zero SPEF misses, the flow's own sign
 3.0.16 its per-corner values in `final/metrics.json` equal an own sign-off on flat and kept-hierarchy designs (5.4), so
 they can stand for the corners an own sign-off does not run, provided the run reached `STAPostPNR` (below) and every
 macro has a liberty per corner (9.1). `signoff_sta.tcl` checks one corner (one liberty set, one SPEF) per call.
+- **`timing__setup_r2r__ws` can be too good.** LibreLane 3.0.16 takes the register-to-register slack from a list
+  with one path per endpoint (`find_timing_paths -unique_paths_to_endpoint`, `scripts/openroad/sta/corner.tcl`). An
+  endpoint whose worst path starts at an input port is listed with that path only, and its register-to-register
+  paths are not seen. One layout, hardened identically at a 40 ns and a 100 ns clock (same cells, same wire length,
+  same hold slack), has a longest register-to-register path of 36.4 ns at ss and 17.3 ns at tt at both periods. The
+  metric gave the true slack at ss and 40 ns (3.6 ns), but 71.9 ns instead of 63.6 ns at ss and 100 ns, and 26.2 ns
+  instead of 22.7 ns at tt and 40 ns. With the default constraints the port paths get 20 % of the period on each
+  side, so the longer the period, the more endpoints are hidden. The metric is an upper bound of the true slack.
+  `timing__setup__ws` (all paths) is not affected, so acceptance by `harden_ladder.sh` and `check_metrics.py` is
+  not. For the longest register-to-register path, ask OpenSTA directly: `find_timing_paths -path_delay max -from
+  [all_registers -clock_pins] -to [all_registers -data_pins] -sort_by_slack -group_path_count 1`.
 - **OpenSTA's Tcl slack commands return seconds.** `sta::worst_slack_cmd` and `sta::total_negative_slack_cmd` give SI
   seconds whatever the liberty's time unit: multiply by 1e9 for ns (1e12 for ps on ASAP7). A script that compared them
   with ns or ps thresholds logged hold slacks of −4 and −30 ps as "−0.0 ps" and computed its retry margins from zero.
@@ -1098,13 +1128,83 @@ and `hvl` (1.1).
 - **When a measurement surprises you, explain it before publishing it.** Every error in this file was found by asking
   why a number looked odd.
 
-## 12. Not covered: tapeout
+## 12. Tapeout: the installed tool set, and what is not covered
 
-These notes describe a measurement flow. A tapeout on a ChipFoundry shuttle needs, at least, the following, and none
-of it is set up or verified on the reference installation yet:
-- the full LibreLane flow, not only up to `STAPostPNR` (Magic and KLayout streamout, DRC, LVS), and the shuttle's `cf`
-  tools
-  (`pip install cf-precheck`; `cf init`, `cf setup`, `cf gpio-config`, which is required before precheck);
+These notes describe a measurement flow, not a tapeout flow. Since 2026-12-23 the reference installation has a second
+set of tools for tapeout work, beside the measurement defaults of section 1 (12.1). What a tapeout needs beyond the
+tools is listed in 12.2, and most of it is not verified here.
+
+**12.1 The tapeout tool set (smoke-tested, not validated).** It holds the versions that a ChipFoundry shuttle template
+and the shuttle's precheck pin. The two sets are separate: nothing in the tapeout set is a default, the measurement
+flow and the validation do not use it, and no existing path or link changed when it was installed. Harden and check a
+layout for a shuttle with this set, and keep taking the numbers of a paper from the measurement set. Do not mix the two
+in one run.
+
+| what | version | where (reference installation) | pinned by |
+|---|---|---|---|
+| sky130 PDK | open_pdks `3e0e31dcce8519a7dbb82590346db16d91b7244f` | `PDK_ROOT=/media/pdk/sky130_3e0e31d` | `OPEN_PDKS_COMMIT` of `chipfoundry/openframe_user_project` (`main`, 2026-12-02); the precheck's own CI uses the same |
+| sky130 PDK for LVS | open_pdks `6d4d11780c40b20ee63cc98e645307a9bf2b2ab8` | `/media/pdk/sky130_6d4d117` | `OPEN_PDKS_COMMIT_LVS` (the template's `enable-lvs-pdk` target) |
+| LibreLane | ChipFoundry's fork `chipfoundry/openlane-2`, tag `CI2511` (commit `15bc034`): LibreLane 2.4.6, OpenROAD `edf00df`, OpenSTA 2.6.0, Yosys 0.46, KLayout 0.29.4, Magic 8.3.489, Netgen 1.5.278 | `/media/hardware_design_tools/librelane-cf-CI2511` (a checkout; `nix develop <path> -c ...`) | `CF_LIBRELANE_TAG` in the template's `openlane/Makefile` |
+| cf-precheck | 1.4.0 (PyPI; its Python module `klayout` is 0.29.12) | `/media/hardware_design_tools/cf-precheck-1.4.0`; run it with `tools/cf_precheck.sh` | the latest release, as ChipFoundry's image installs it |
+| Magic, Netgen for the precheck | 8.3.471, 1.5.272 (built with the fork's package recipes) | `/media/hardware_design_tools/magic-8.3.471`, `netgen-1.5.272` | `dependencies/Dockerfile` of `chipfoundry/cf-precheck` |
+| cvc_rv | 1.1.7 (`d-m-bailey/cvc`, tag `v1.1.7`) | `/media/hardware_design_tools/cvc-1.1.7/bin` | the same Dockerfile |
+| GNU awk | 5.3.2 | `/media/hardware_design_tools/.gcroots/gawk/bin` | needed by the precheck's scripts (below) |
+
+The install steps are in `install/install_2026-12_tapeout.sh`, the checks below in `validation/run_tapeout_check.sh`.
+These pins are the template's on 2026-12-02; the pins of the 2027 shuttles are not published. When they are, the new
+versions are installed beside these and announced, and this set stays.
+
+How to use it:
+- **LibreLane:** `nix develop /media/hardware_design_tools/librelane-cf-CI2511 -c python3 -m librelane --manual-pdk
+  --pdk-root /media/pdk/sky130_3e0e31d --pdk sky130A ...`. Always give `--manual-pdk`: without it LibreLane lets ciel
+  enable its own PDK version inside the PDK root. Never run `ciel enable` in a shared PDK root: it repoints
+  `sky130A` and `sky130B` for everyone (the template's `make pdk-with-ciel` and `make enable-lvs-pdk` do that in the
+  project's own `dependencies/pdks`, which is fine). The template's `LIBRELANE_USE_NIX=1` calls
+  `nix run github:chipfoundry/openlane-2/CI2511`; that reference is built on the reference installation too.
+- **It is LibreLane 2.4.6, not 3.0.16.** The rules, settings and tools of these notes were established on 3.0.16 and
+  are not checked on 2.4.6. Its OpenROAD and Yosys are those of OpenLane 2.3.10 (section 1, previous versions).
+- **Precheck:** `tools/cf_precheck.sh -i <project> -p /media/pdk/sky130_3e0e31d/sky130A -c <harness root>
+  [check ...]`, through the job queue. The harness root is a checkout of the harness at the template's tag
+  (`chipfoundry/caravel-lite`, `CC2509`) **after `make uncompress` in it**: the XOR check reads the golden wrapper
+  layout uncompressed and fails with "Golden wrapper GDS not found" otherwise. The precheck writes into the project
+  folder: it uncompresses `gds/*.gds.gz`, removes the archives and writes `.cf/project.json`.
+
+What was checked on 2026-12-23 (each through the job queue with 2 threads):
+- LibreLane's built-in smoke test passed with the pinned PDK.
+- The template's example macro (`user_proj_timer`, 9 659 instances, 25 ns clock) went through the whole flow with the
+  template's own configuration in 5 min: setup +12.9 ns, hold +0.43 ns, no routing, Magic or KLayout DRC item, no
+  LVS error, no XOR difference, no antenna violation (5 slew, 2 capacitance and 3 fanout warnings).
+- **cf-precheck passed all 14 default checks on the OpenFrame project that its own CI checks**
+  (`d-m-bailey/openframe_user_project-cf`, branch `CF_gpio_config`, commit `b64a83d`), in 2.5 min, and on the
+  template as shipped (commit `0f56ea6`), which upstream's CI does not test. Magic DRC is optional and was not run.
+
+What still differs from ChipFoundry's precheck image: KLayout is 0.29.4 here and 0.29.12 there. All KLayout checks
+passed on both projects, but a local precheck stays a pre-screen: the shuttle's own run decides. An exact copy of the
+image needs Docker, which the reference installation does not have, or a build of KLayout 0.29.12.
+
+What cost a failed run, so that you do not repeat it elsewhere:
+- **The Magic and Netgen versions decide LVS and the output-enable check.** With the fork's Magic 8.3.489 and Netgen
+  1.5.278 both checks failed on the two projects above: 1 683 lines "Pins ... are shorted in cell
+  openframe_project_wrapper", "Top level cell failed pin matching", and in the CVC log "could not expand signal
+  vccd1". With 8.3.471 and 1.5.272 the result is "Circuits match uniquely". Which of the two tools makes the
+  difference was not separated.
+- **The precheck's scripts need GNU awk.** Where `awk` is mawk (Ubuntu's default), LVS logs "function gensub never
+  defined" and the output-enable check "syntax error at or near {", and both fail.
+- **cf-precheck 1.4.0 starts KLayout with one thread per CPU of the machine** (`thr=os.cpu_count()`), whatever the
+  job declared. The wrapper sets the count (`CF_PRECHECK_THREADS`, else the queue's `JOBQ_THREADS`, else 2) and
+  runs the FEOL check with one thread, as upstream's pending 1.4.1 does: KLayout races in deep-mode polygon checks
+  with several threads (hangs and crashes, their commit `59e7f40`).
+- **Building cvc_rv outside its image:** `configure` looks for `yywrap` in a lex library, does not find one next to
+  a flex that is not the system's, and then silently drops flex ("yywrap not found; giving up on flex";
+  `cdlScanner.cc: No such file`). The scanner sets `noyywrap`: build with `make LEX=flex LEXLIB=`.
+- ChipFoundry's ciel source (`CIEL_DATA_SOURCE=static-web:https://chipfoundry.github.io/ciel-releases`) serves
+  `3e0e31d` but not `6d4d117`; ciel's default source has the second.
+
+**12.2 Not covered.** A tapeout on a ChipFoundry shuttle needs, at least, the following. Apart from the tools of
+12.1, none of it is set up or verified on the reference installation:
+- the full LibreLane flow, not only up to `STAPostPNR` (Magic and KLayout streamout, DRC, LVS), and the shuttle's
+  `cf` command-line tools (`cf init`, `cf setup`, `cf gpio-config`, which is required before the precheck), which
+  are not installed;
 - what `cf precheck` checks (cf-precheck 1.4.0, 2026-12-04): top-cell name, the GPIO defines in
   `user_defines.v`, power grid, metal density, XOR against the golden wrapper, KLayout FEOL, BEOL, off-grid, metal
   clear-area density, pin labels over drawing and zero-area cells, spike, illegal cell names, OpenRAM macros (below),
@@ -1115,7 +1215,15 @@ of it is set up or verified on the reference installation yet:
   `openram` in its name fails the design. 1.4.0 exempts by exact name the four cells that SRAM22 reuses as replica
   columns (`sky130_fd_bd_sram__openram_sp_cell_opt1_replica_ce`, `..._opt1_replica_cell`, `..._opt1a_cell`,
   `..._opt1a_replica_ce`). The fixed view of `sram22_2048x32m8w8` (16 820 cells) holds exactly these four and no
-  other matching name, so it passes this check; the precheck's DRC and LVS on it are not tested yet;
+  other matching name, so it passes this check;
+- **SRAM22 under the precheck's KLayout decks (the macro alone, 2026-12-23):** BEOL, off-grid, zero-area and
+  pin-label checks give no item. FEOL gives one: `lvtn.ENC.2` (n-well enclosure of lvtn, 0.38 µm, coincident edges
+  exempt), in the cell `tapped_dff`. The rule entered the deck with its release 2026.11.05_01.00 (cf-precheck
+  1.4.0). In that cell the lvtn shapes do not overlap the n-well at all (the intersection is empty), and the rule
+  pairs two neighbouring edges 0.25 µm apart, so it looks like a false alarm of the rule. The item is the same with
+  KLayout 0.30.7 at 4 threads and with 0.29.4 at 1 thread. The precheck counts any item as a failure, so an SRAM22
+  design fails its FEOL check until ChipFoundry waives or fixes this. The optional Magic DRC on the macro was
+  stopped at 14 GB after 13 min, without a result. The macro inside a wrapper, and LVS on it, are not tested yet;
 - RTL and gate-level full-chip simulation of the wrapper, with the wrapper's pin order matching the template;
 - physical sign-off: Magic and KLayout DRC, netgen LVS, antenna check and repair (diodes on ports), density fill,
   decaps, IR drop; port buffers (5.1). Two open LibreLane issues touch the antenna repair of 3.0.0 to 3.0.17, and so
@@ -1130,15 +1238,10 @@ of it is set up or verified on the reference installation yet:
 - SRAM22 for tapeout: DRC waivers for the macro internals, a justification for any data-output slew waiver, the
   `prBoundary` and `OBS` fixes checked against the precheck;
 - min/max SDF gate-level simulation at the sign-off corners;
-- shuttle-specific PDK, LibreLane and precheck versions, separate from the measurement flow's pins. ChipFoundry's
-  OpenFrame template (`chipfoundry/openframe_user_project`, `main` of 2026-12-02) pins open_pdks `3e0e31d` (LVS:
-  `6d4d117`), fetched with ciel, its LibreLane fork `chipfoundry/openlane-2` at tag `CI2511`, and the harness tag
-  `CC2509` for sky130A. It runs LibreLane in Docker by default, or with `nix run` (`LIBRELANE_USE_NIX=1`). The
-  precheck needs KLayout, Magic and Netgen on `PATH`, and `cvc_rv` for its OEB check, which LibreLane 3.0.16's Nix
-  shell lacks. None of this is installed on the reference installation yet (it has no Docker), and the pins of the
-  2027 shuttles are not published.
+- the shuttle's own tool versions when they differ from 12.1: the template still carries the 2025 tags, and the
+  shuttle operator announces the pins of each run.
 
-When tapeout work verifies any of this, report it through the inbox; it will get its own section or notes file.
+When tapeout work verifies any of this, report it through the inbox.
 
 ### Version history
 
@@ -1187,3 +1290,4 @@ When tapeout work verifies any of this, report it through the inbox; it will get
 | 6.26 | 2026-12-23 | from the inbox, checked: CPU contention counts in wall-clock limits (0); many small flip-flop gates in two levels failed hold on a large die (3); a stalled hold repair after global routing (`RSZ-0064`) and a 0.7 ns optimistic estimate (5.3, 5.1); one gate per register file gives every bit a hold cell (6.1); routed cells 1.25–1.5× synthesis (4); Icarus single-bit terms on wide buses, reproduced (7.4); precheck 1.4.0, OpenRAM refusal and the SRAM22 exemption, the OpenFrame template pins (12) |
 | 6.27 | 2026-12-23 | new `tools/check_clock_nets.py` (owner's decision): lists the clock-tree pins and nets over the limits at every timing check after CTS and warns before detailed routing; thresholds fitted on 23 layouts (3, 5.3) |
 | 6.28 | 2026-12-23 | corrections: the checker flagged clock-gate inputs or register clock pins, 2.3–3.2 h and 70 min before the attempts ended (3, 5.3); the median growth is 32 % over ten layouts (4); the logs cannot separate the load's share of the 50 min (0); `check_clock_nets.py` is a diagnostic, not a checklist item |
+| 6.29 | 2026-12-23 | a tapeout tool set beside the measurement tools (owner's decision): the shuttle template's PDK and LibreLane, cf-precheck with the image's Magic and Netgen, cvc_rv; smoke-tested, all 14 precheck checks pass on upstream's CI project (12.1). From the inbox, checked: SRAM22 gives one FEOL item under the precheck's decks (12.2); `harden_ladder.sh` tested only the newest violation count and missed a run, fixed; a routing that settles at a few hundred violations (5.3); `timing__setup_r2r__ws` can be too good (6.2); submit jobs from a clean shell (1) |

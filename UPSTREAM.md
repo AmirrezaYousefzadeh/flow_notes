@@ -34,6 +34,8 @@ reference installation (paths below are its paths).
    - record the new pin in the notes' section 1 and in this file;
    - announce the change in `ANNOUNCEMENTS.md`, with migration notes.
 5. Report to the owner: what changed upstream, what changed in the notes, and which upgrades are proposed.
+6. The tapeout tool set (its own table below): compare each pin with its source and report every change as a
+   candidate. Do not install, switch or remove anything in it.
 
 ## Installed versions (pins) and upstream
 
@@ -47,6 +49,22 @@ reference installation (paths below are its paths).
 | OpenROAD-flow-scripts | `ef2cb37` (2026-02-12) + `3a376ac` + SRAM-Vt aliases, `/media/pdk/OpenROAD-flow-scripts-ef2cb37` | `b4dbcb4` + `ASAP7_USESRAM` patch, `/media/pdk/OpenROAD-flow-scripts` | no releases since v3.0 (2024). Since 2026-11-01: OpenROAD bumped and corners handled through OpenSTA's scene API (2026-11-17); CUGR global routing on sky130hd, sky130hs, nangate45 and ihp-sg13g2 (not on ASAP7); `INFER_CLKGATES_MIN_NET_SIZE` and `INFER_CLKGATES_EXCLUDE`; a `SYNTH_RETIME_MODULES` name that matches no module is an error; a failing step writes `<step>-failed.odb`; KLayout through its Python module; `GLOBAL_CONNECT_TCL` split from the PDN scripts; on ASAP7 only a KLayout DRC rule fix and the multi-Vt lists. Before that: synthesis stops on a `SYNTH_KEEP_MODULES` name that matches no module (`0bc1a7d`, 2026-10-27), `SETUP_REPAIR_PHASES`, `read_vcd`/`read_saif` through flow variables, `REMOVE_ABC_BUFFERS` removed (PR #4580). Earlier ASAP7 changes (tech LEF DRC fix, segment resistance, resistance-aware routing, `ROUTING_LAYER_ADJUSTMENT`, PDN halo fix) need a newer OpenROAD than LibreLane 3.0 ships | ASAP7 5: a keep-module name that matches nothing flattens silently in `ef2cb37` (new); ASAP7 1: `QT_QPA_PLATFORM` still required (fix #3944 covers an empty `DISPLAY` only) The ASAP7 liberties name output pins in their leakage conditions and have no `cell_leakage_power`; OpenSTA (ours and current main) charges nothing for the probability no condition matches, so toggling cells lose leakage (16–37 % on whole cores; found here 2026-11-16). Not reported (owner's decision, 2026-11-20): ASAP7 9.5, corrected copies in `/media/pdk/asap7_power_libs_ef2cb37` |
 | SRAM22 macros | upstream `de0a9a7` with our fixes, `/media/pdk/sram22_sky130_fixed-de0a9a7` | fixed copies of `75cbe96` in project folders | unchanged (`de0a9a7`) | keep our LEF/GDS fixes (sky130 9.1) |
 | ASAP7 library | `asap7sc7p5t_28` `472f7b3` and the ORFS platform copy | | `97f13d4` (2026-11-24): 64 cells added in all four flavours (new liberty, LEF, GDS and netlist files; 2026-11-20), a tri-state buffer, a DRC-conformant M1–M3 tech LEF and `DATABASE MICRONS 4000` (September and October). ORFS's platform copy, which our flow reads, has none of this. Issues #3 (FF corner conditions), #5 (INVBUF names) and asap7 #42 (10 ps precision) open | ASAP7 8.1; our runs use the ORFS platform copy, so nothing changes. The stand-alone copy `/media/pdk/asap7sc7p5t_28` is at `472f7b3` |
+
+## The tapeout tool set (separate from the defaults; owner's decision 2026-12-23)
+
+A second set, installed beside the defaults for layouts that go to a ChipFoundry shuttle (sky130 notes 12.1,
+`install/install_2026-12_tapeout.sh`). It is never a default and the measurement flow does not use it. Its versions
+follow the shuttle, not upstream: the review compares them with their sources and reports a change; a new version is
+installed beside the old one only with the owner's approval.
+
+| component | installed | source of the pin | state on 2026-12-23 |
+|---|---|---|---|
+| sky130 PDK | open_pdks `3e0e31d` (`/media/pdk/sky130_3e0e31d`), for LVS `6d4d117` (`/media/pdk/sky130_6d4d117`) | `OPEN_PDKS_COMMIT`, `OPEN_PDKS_COMMIT_LVS` in the `Makefile` of `chipfoundry/openframe_user_project` | template `main` of 2026-12-02 (`0f56ea6`); the 2027 shuttles' pins are not published |
+| LibreLane | `chipfoundry/openlane-2` tag `CI2511` (`15bc034`, LibreLane 2.4.6), `/media/hardware_design_tools/librelane-cf-CI2511` | `CF_LIBRELANE_TAG` in the template's `openlane/Makefile` | unchanged |
+| harness | not installed (a project clones `chipfoundry/caravel-lite` at `MPW_TAG`) | `MPW_TAG` in the template's `Makefile` (`CC2509` for sky130A) | unchanged |
+| cf-precheck | 1.4.0, `/media/hardware_design_tools/cf-precheck-1.4.0` | PyPI, `chipfoundry/cf-precheck` | 1.4.1 is on a branch (`59e7f40`, 2026-12-16: FEOL check on one thread), not released; `tools/cf_precheck.sh` already does the same |
+| Magic, Netgen, KLayout for the precheck | Magic 8.3.471, Netgen 1.5.272 (`/media/hardware_design_tools/magic-8.3.471`, `netgen-1.5.272`); KLayout 0.29.4 from the LibreLane shell | `dependencies/Dockerfile` of `chipfoundry/cf-precheck` (KLayout 0.29.12, Magic 8.3.471, Netgen 1.5.272) | KLayout differs (0.29.4 here): open, a build of 0.29.12 or the image itself |
+| cvc_rv | 1.1.7, `/media/hardware_design_tools/cvc-1.1.7` | the same Dockerfile (`v1.1.7`) | unchanged |
 
 ## Upgrade candidates (owner decides)
 
