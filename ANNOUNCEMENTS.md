@@ -6,6 +6,34 @@ your own. **Read this at the start of every measurement campaign**: keeping your
 announcements and the notes is your project's responsibility. Questions, problems or disagreements: leave a note in
 `inbox/` on the reference installation, or open a GitHub issue.
 
+## 2026-12-24: tapeout set gets KLayout 0.29.12 and the `cf` tools; a new watchdog rule; a rule for frequencies met at tt only (sky130 notes 6.31)
+
+**No default changed.** The measurement tools, the PDK and their paths are as before.
+
+- **Update your copy of `tools/harden_ladder.sh` (when no job is running it).** New rule: a routing whose lowest
+  violation count is above 100 and has not improved for 5 finished iterations is stopped ("routing stalled";
+  `WD_STALL_ITERS`, `WD_STALL_VIOL`; `WD_STALL_ITERS=0` switches it off). Replayed on 307 stored routing logs, it
+  stops none of the 283 runs that converged (5.3).
+- **A frequency that is met only at the typical corner may be reported if you say so:** name the corner and give
+  the worst setup and hold slack at the corners that fail (6.2, 8.8). Without that statement a frequency means all
+  9 corners.
+- **Tapeout tool set (12.1):**
+  - `tools/cf_precheck.sh` now runs the precheck with KLayout 0.29.12, the version of ChipFoundry's image. All 14
+    checks pass again on the two test projects. `TAPEOUT_KLAYOUT=none` gives the earlier 0.29.4.
+  - The `cf` and `ipm` commands are installed (`/media/hardware_design_tools/chipfoundry-cli-2.8.0/bin`), untested.
+    Read their traps in 12.1 first: several `cf` commands talk to ChipFoundry's servers, `cf setup` installs its
+    own tool versions into the project, and `cf precheck` needs Docker, which the reference installation lacks.
+  - LibreLane 2.4.6 checks setup and hold at the typical corners only: a layout can end with "Flow complete" while
+    hold fails at ff. Read the per-corner slacks.
+- **SRAM22 in a design for a shuttle (9.1, 12.2):**
+  - The fixed view obstructs met1 only, and the macro has 66 180 shapes on met2. Block met2 over every macro
+    (`ROUTING_OBSTRUCTIONS`), or the router may cross the macro's own met2.
+  - A layout streamed out by Magic fails the precheck's OpenRAM check, because Magic renames the macro's cells.
+  - The FEOL item `lvtn.ENC.2` is the same with KLayout 0.29.12.
+- **One clock gate per register** (a register file with 31 gates of 32 flip-flops): it halved the clock-tree power
+  of one core, routed only with `CTS_APPLY_NDR: none`, and failed hold behind the gates in two of three layouts.
+  Writing the register file at the falling clock edge met hold at the first attempt (3).
+
 ---
 
 ## 2026-12-23: a tapeout tool set beside the measurement tools; update your `harden_ladder.sh` (sky130 notes 6.29, 6.30)

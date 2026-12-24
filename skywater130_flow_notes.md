@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.30, last updated 2026-12-23.** The full history is in "Version history" at the end.
+**Version 6.31, last updated 2026-12-24.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -356,6 +356,33 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
   Prefer fewer, larger gates (the fan-out rule above). With many small ones, run `tools/check_clock_nets.py` on the
   run: it flagged slow clock pins (clock-gate inputs or register clocks, 1.1–1.4 ns at tt) after global routing in
   all three attempts, 2.3 to 3.2 h before each attempt ended. Then read the clock side of the worst hold paths (5.3).
+- **One small clock gate per register: it saved clock power, cost routing, and failed hold behind the gates.**
+  Measured on a 32-bit RISC-V core of about 12 000 routed cells whose register file has one `dlclkp_1` per
+  register (31 gates of 32 flip-flops, 568 flip-flops on the free clock; 2026-12-23).
+  - It routes only without the clock NDR. With LibreLane's default NDR the global router dropped the rule on 51
+    clock nets (`GRT-0273`; 18 with other synthesis settings), and detailed routing was still at 5 393 and 319
+    violations when a 2-hour limit stopped it. With `CTS_APPLY_NDR: none` there was no `GRT-0273`, and routing
+    reached zero in 22 iterations (accepted in 50 min). This is the rule of 5.1, now also on a flip-flop design.
+    The same core without the gates gave the same netlist and the same power with and without the NDR (5 629.8
+    and 5 629.9 µW), so the setting does not bias a comparison.
+  - The small gates did not multiply the clock buffers: 269 against 258 without gates. The clock-tree power fell
+    from 1 269 to 656 µW. The price was routing: 22 iterations against 12 with one gate in front of the whole
+    core, and 10 % more wire than the ungated core although it has a third fewer cells.
+  - **Hold fails behind such gates by construction.** The write data come from flip-flops on the free clock, and
+    the clock of a gated flip-flop passes its gate and a small tree of its own, so it arrives later. Three
+    layouts: +0.057 ns (met, 40 ns clock); −0.116 ns at `max_ff` after detailed routing on a variant with more
+    pins (launch clock at 1.08 ns, capture clock at 1.58 ns, one leaf net grown to 0.398 pF); −0.215 ns at
+    `max_ff` with the tapeout set's defaults (12.1), where all 65 failing paths ended at a gated flip-flop and
+    the gate itself was the slow element (0.65 ns output slew into 0.087 pF).
+  - `tools/check_clock_nets.py` did not warn on the failing measurement run: nothing was over its limits at the
+    three checks after CTS, and the heavy leaf nets (0.30 to 0.40 pF) appear only at sign-off. This failure
+    shows after detailed routing.
+  - **An RTL remedy that worked: write the register file at the falling clock edge** (the gates on an inverted
+    clock), so that launch and capture are half a cycle apart. Hold was met at the first attempt in both tool
+    sets with the default margins, at the same energy (122.5 against 122.6 pJ per cycle). The rising-edge
+    version met hold in the tapeout set only with the shuttle template's larger margins, which cost 890 hold
+    cells (20 269 cells in all, against 11 692). The price of the falling edge is half a cycle on the path into
+    the register file.
 - **Mind the names that hierarchy creates.** `(* keep_hierarchy *)` modules and generate blocks become escaped names
   with dots and slashes in the routed netlist. That is allowed, but then you must use the renaming of section 5.4.
 - **No unintended latches.** Check that the latch and flip-flop counts after synthesis equal what the RTL declares.
@@ -450,7 +477,7 @@ hand ran 2.8 days before anyone noticed.
 - **Never start a hardening by hand.** Run every hardening, one-off experiments included, through a script under
   the job queue (section 0) with the routing watchdog active.
 - **Watchdog:** stop the run when the violation count stays high (more than 500 000 after 3 iterations, 20 000 after
-  6, 3 000 after 10), when no iteration finishes for 12 h, or after 36 h in total. **Test every iteration's count,
+  6, 3 000 after 10), when routing stalls (next item), when no iteration finishes for 12 h, or after 36 h in total. **Test every iteration's count,
   not only the newest:** LibreLane writes a step's log in 8 kB blocks, about four routing iterations at a time on a
   36 000-instance core, so a watchdog that polls the log sees the counts arrive in groups. `harden_ladder.sh`
   tested only the newest count until 2026-12-23, and a run with 3 500 violations after 10 iterations and 2 473
@@ -465,12 +492,23 @@ hand ran 2.8 days before anyone noticed.
   congested global route, `GRT-0115`) fell to 1 011 violations after 17 iterations, then stayed at 415 for seven
   iterations and at 321 for five. Single iterations took up to 67 min, and it was cancelled after 12.4 h in its
   50th iteration of 64. The same design at 40 % routed and passed in 19 min. With every count tested, the
-  10-iteration limit stops this run about an hour into routing. A run that passes the limits and then stalls is
-  still not caught: there is no plateau rule yet. The 55 stored runs that converged show what such a rule may not
-  do: seven still had violations after 25 iterations (the last reached zero at iteration 43), and stretches without
-  a new best count occur at low counts (the longest: 9 iterations at 1 violation). "No new best for 3 or 5
-  iterations while above 100 violations" stops none of the 55, and this run at iteration 26 or 28. For small
-  cores, set `WD_MAX_H` (whole hours) to a few times the expected run time.
+  10-iteration limit stops this run about an hour into routing.
+- **Stalled routing has its own rule since 2026-12-24** (owner's decision), for a run that passes the count limits
+  and then stops improving. `harden_ladder.sh` stops a run when its lowest count so far is above 100 and no later
+  iteration has beaten it for 5 finished iterations (`WD_STALL_VIOL`, `WD_STALL_ITERS`; `WD_STALL_ITERS=0` switches
+  the rule off). The verdict reads "routing stalled: no count below N for 5 iterations".
+  - The level is needed. Runs that converge can pause for long near zero: among 283 stored runs that reached zero
+    violations, the longest stretch without a new best count was 24 iterations, at 5 violations. Without a level
+    the rule would stop 8 of the 283.
+  - With the level it stops none of them: while their best count was above 100, none went more than 1 iteration
+    without a new best.
+  - "Still above zero after N iterations" is not a usable rule: 9 of the 283 needed more than 25 iterations, the
+    longest 49.
+  - The numbers 5 and 100 are fitted on these logs (307 routing logs of the reference installation, 24 of them
+    unfinished or failed). In them the new rule is never the first to fire: the one stalled run is stopped
+    earlier by the 10-iteration limit, and without that limit at iteration 28. It is a guard that has not met
+    its case yet; report a run that it stops wrongly.
+  - For small cores, also set `WD_MAX_H` (whole hours) to a few times the expected run time.
 - **Utilisation ladder:** try utilisations from dense to sparse and accept the first attempt that passes 5.2. State
   the steps, and report the accepted utilisation with every energy number, since utilisation changes wire length and
   power.
@@ -714,6 +752,10 @@ macro has a liberty per corner (9.1). `signoff_sta.tcl` checks one corner (one l
   pre-placement values of `STAPrePNR` (unplaced netlist, ideal clocks) for every corner the single-corner
   `STAMidPNR` did not analyse, unmarked (LibreLane issue #1040, fix open as PR #1042). `check_metrics.py` and
   `harden_ladder.sh` reject such a run. Signing off at the typical corner only is a weaker choice.
+  **A frequency met only at the typical corner may be reported when it is stated as such** (owner's decision,
+  2026-12-24): name the corner, and give the worst setup and hold slack at the corners that fail. This covers a
+  layout that was hardened at a slower clock and is signed off at the reported period at tt alone. A frequency
+  without that statement means all 9 corners.
   **A register without a clock passes every slack check**, because it has no timed path: one clocked by a data
   signal, a ripple counter, or a clock made in logic without `create_generated_clock`. Only OpenSTA's check shows it
   (`report_checks -unconstrained`, or the "unclocked register/latch pins" count of `check_setup -verbose`, which
@@ -929,6 +971,8 @@ agreed with the per-pin flow "within 5 %" only because errors cancelled (combina
 - the SPEF corner (nom, min or max parasitics) used for power;
 - the output load and driving cell of the ports (the PDK sets `OUTPUT_CAP_LOAD` 33.4 fF), or that they were zeroed;
 - the single liberty corner of leakage (no process spread, no self-heating, no IR drop);
+- the corners at which the stated clock period is met; when that is the typical corner only, the failing corners
+  and their slack (6.2);
 - the simulator and delay model behind any glitch power: glitch counts depend on how the simulator filters pulses
   (inertial or transport), and Icarus differs from commercial tools.
 
@@ -957,6 +1001,12 @@ the old 0.04 ns slew limit.
 - **Layout views.** The GDS needs a `prBoundary` (235/4) on its top cell (LibreLane's Magic step needs it; sram22
   issue #504, declined upstream), and the LEF `OBS` must be on met1 only, so that the grid can reach the met2 supply
   pins. The fixed views have both.
+  **The met1-only `OBS` is a fix for measurement; a tapeout must keep signal wires off the macro's met2 itself.**
+  The macro has 66 180 shapes on met2 and none on met3 or above, and nothing in the LEF keeps the router away
+  from them. In one routed test macro, 5 pieces of signal wire (15 µm) lay on met2 inside a macro's outline, 2
+  to 5 µm above its pin row. A check of the layout found them over the macro's own pins only, so there was no
+  short, but an LVS that treats the macro as a black box would not see one. Block met2 over every macro in the
+  design (`ROUTING_OBSTRUCTIONS`, set back from the pin row). Signal wires on met3 and met4 may cross the macro.
 - **Power grid.** `pdn_cfg_sram22.tcl` (`tools/reference_flow/`) must end with
   `add_pdn_connect -grid macro -layers "met2 met4"`, together with `PDN_MACRO_CONNECTIONS: <inst> VPWR VGND vdd vss`.
   That gives zero power-grid violations. Without it, the macro's supply pins stay unconnected: other grid variants
@@ -1151,8 +1201,10 @@ in one run.
 | LibreLane | ChipFoundry's fork `chipfoundry/openlane-2`, tag `CI2511` (commit `15bc034`): LibreLane 2.4.6, OpenROAD `edf00df`, OpenSTA 2.6.0, Yosys 0.46, KLayout 0.29.4, Magic 8.3.489, Netgen 1.5.278 | `/media/hardware_design_tools/librelane-cf-CI2511` (a checkout; `nix develop <path> -c ...`) | `CF_LIBRELANE_TAG` in the template's `openlane/Makefile` |
 | cf-precheck | 1.4.0 (PyPI; its Python module `klayout` is 0.29.12) | `/media/hardware_design_tools/cf-precheck-1.4.0`; run it with `tools/cf_precheck.sh` | the latest release, as ChipFoundry's image installs it |
 | Magic, Netgen for the precheck | 8.3.471, 1.5.272 (built with the fork's package recipes) | `/media/hardware_design_tools/magic-8.3.471`, `netgen-1.5.272` | `dependencies/Dockerfile` of `chipfoundry/cf-precheck` |
+| KLayout for the precheck (since 2026-12-24) | 0.29.12 (from the public Nix binary cache: nixpkgs revision `44a28f2` of 2025-03-21; no compile) | `/media/hardware_design_tools/klayout-0.29.12` | the same Dockerfile |
 | cvc_rv | 1.1.7 (`d-m-bailey/cvc`, tag `v1.1.7`) | `/media/hardware_design_tools/cvc-1.1.7/bin` | the same Dockerfile |
 | GNU awk | 5.3.2 | `/media/hardware_design_tools/.gcroots/gawk/bin` | needed by the precheck's scripts (below) |
+| `cf` and `ipm` (since 2026-12-24) | chipfoundry-cli 2.8.0 (PyPI, 2026-12-04) with cf-ipm 1.3.2 | `/media/hardware_design_tools/chipfoundry-cli-2.8.0/bin` | the template's README (`pip install chipfoundry-cli`, no version given) |
 
 The install steps are in `install/install_2026-12_tapeout.sh`, the checks below in `validation/run_tapeout_check.sh`.
 These pins are the template's on 2026-12-02; the pins of the 2027 shuttles are not published. When they are, the new
@@ -1167,11 +1219,47 @@ How to use it:
   `nix run github:chipfoundry/openlane-2/CI2511`; that reference is built on the reference installation too.
 - **It is LibreLane 2.4.6, not 3.0.16.** The rules, settings and tools of these notes were established on 3.0.16 and
   are not checked on 2.4.6. Its OpenROAD and Yosys are those of OpenLane 2.3.10 (section 1, previous versions).
+  What a first project found on it (2026-12-23, each checked in the fork's source):
+  - **Its own checks test setup and hold at the typical corners only** (`TIMING_VIOLATION_CORNERS` is `*tt*` for
+    sky130, and the hold check has no wider default as in 3.0.16; 6.2). One layout ended with "Flow complete" and
+    a `final/` folder while hold failed by 0.083 ns at `max_ff`. Read the per-corner slacks yourself.
+  - It has no `CTS_APPLY_NDR` and no `DRT_ANTENNA_REPAIR_ITERS`. Its clock-tree step applies no NDR at all, so
+    the `GRT-0273` problem of 5.1 does not arise there.
+  - A YAML configuration is stricter than a JSON one: `"1"` or `0` for a Boolean and a string for `DIE_AREA` are
+    refused ("Refusing to automatically convert"), because YAML files default to configuration version 2 and JSON
+    files to the permissive version 1. The template's JSON files use both forms.
+  - A flow that ends with a deferred error (a failed hold check, for instance) writes no `final/metrics.json`;
+    the numbers are in the `state_in.json` of the last step.
+  - A macro that goes into the OpenFrame wrapper needs `FP_PDN_MULTILAYER: false` (the template writes its old
+    name, `"DESIGN_IS_CORE": 0`), so that its own power grid stops at met4.
+- **The `cf` command-line tools** (`/media/hardware_design_tools/chipfoundry-cli-2.8.0/bin/cf`, and `ipm` beside
+  it) are installed as the shuttle's instructions ask, and nothing more: only `--version` and `--help` were run
+  on the reference installation. Read this before the first use:
+  - `cf login`, `cf init` when logged in (it links or creates a project on ChipFoundry's platform), `cf push`,
+    `cf submit`, `cf confirm` and every `--remote` option talk to ChipFoundry's servers. They are for the
+    project's owner, not for an unattended run. `cf keygen` writes `~/.ssh/chipfoundry-key`; settings go to
+    `~/.chipfoundry-cli/`. Every command asks ChipFoundry's server for the newest version (at most every 6 h)
+    unless `CF_SKIP_VERSION_CHECK=1` is set.
+  - `cf setup` installs into the project folder, with the versions it reads from the template on GitHub at that
+    moment: a PDK through `ciel enable` in `dependencies/pdks`, LibreLane from pip in `openlane/venv`, the
+    harness, timing scripts and a cocotb environment. That is not the installed set of this section. Use
+    `cf setup --dry-run` to see what it would do.
+  - `cf precheck` needs Docker (the image `chipfoundry/mpw_precheck:latest`, in which it installs the newest
+    cf-precheck at every run). The reference installation has no Docker: use `tools/cf_precheck.sh`.
+  - `cf harden` takes Nix when it finds it and runs the fork by its GitHub reference with the PDK of
+    `dependencies/pdks`. Not tried here; like every hardening it belongs in the job queue.
+  - `ipm install-dep --ip-root ip` fetches the IPs listed in the project's `ip/dependencies.json`. The
+    template's wrapper needs `CF_gpio_config` (v1.1.4) from there; without it LibreLane stops with the misleading
+    "... is not located any path readable to LibreLane".
+- **The template ships its own hardened wrapper** (`gds/openframe_project_wrapper.gds`). When your wrapper run
+  fails, a precheck of the project passes all 14 checks on that old layout. Check the date and the content of
+  the layout before you believe a pass.
 - **Precheck:** `tools/cf_precheck.sh -i <project> -p /media/pdk/sky130_3e0e31d/sky130A -c <harness root>
   [check ...]`, through the job queue. The harness root is a checkout of the harness at the template's tag
   (`chipfoundry/caravel-lite`, `CC2509`) **after `make uncompress` in it**: the XOR check reads the golden wrapper
   layout uncompressed and fails with "Golden wrapper GDS not found" otherwise. The precheck writes into the project
-  folder: it uncompresses `gds/*.gds.gz`, removes the archives and writes `.cf/project.json`.
+  folder: it uncompresses `gds/*.gds.gz`, removes the archives and writes `.cf/project.json`. Its output-enable
+  check also leaves a `default.cvcrc` in the folder the precheck was started from.
 
 What was checked on 2026-12-23 (each through the job queue with 2 threads):
 - LibreLane's built-in smoke test passed with the pinned PDK.
@@ -1182,9 +1270,12 @@ What was checked on 2026-12-23 (each through the job queue with 2 threads):
   (`d-m-bailey/openframe_user_project-cf`, branch `CF_gpio_config`, commit `b64a83d`), in 2.5 min, and on the
   template as shipped (commit `0f56ea6`), which upstream's CI does not test. Magic DRC is optional and was not run.
 
-What still differs from ChipFoundry's precheck image: KLayout is 0.29.4 here and 0.29.12 there. All KLayout checks
-passed on both projects, but a local precheck stays a pre-screen: the shuttle's own run decides. An exact copy of the
-image needs Docker, which the reference installation does not have, or a build of KLayout 0.29.12.
+Since 2026-12-24 the wrapper runs the precheck with KLayout 0.29.12, the version of ChipFoundry's image (the first
+runs used the 0.29.4 of the LibreLane shell). With it all 14 checks pass again on both projects, and the precheck's
+`tools.info` reports KLayout 0.29.12 and Magic 8.3.471. `TAPEOUT_KLAYOUT=none` gives the earlier behaviour. The
+tool versions now equal the image's; the operating system and the library builds around them do not, and the
+precheck inside `cf precheck` always installs the newest cf-precheck. A local precheck stays a pre-screen: the
+shuttle's own run decides.
 
 What cost a failed run, so that you do not repeat it elsewhere:
 - **The Magic and Netgen versions decide LVS and the output-enable check.** With the fork's Magic 8.3.489 and Netgen
@@ -1209,7 +1300,7 @@ What cost a failed run, so that you do not repeat it elsewhere:
 12.1, none of it is set up or verified on the reference installation:
 - the full LibreLane flow, not only up to `STAPostPNR` (Magic and KLayout streamout, DRC, LVS), and the shuttle's
   `cf` command-line tools (`cf init`, `cf setup`, `cf gpio-config`, which is required before the precheck), which
-  are not installed;
+  are installed since 2026-12-24 and not tested (12.1);
 - what `cf precheck` checks (cf-precheck 1.4.0, 2026-12-04): top-cell name, the GPIO defines in
   `user_defines.v`, power grid, metal density, XOR against the golden wrapper, KLayout FEOL, BEOL, off-grid, metal
   clear-area density, pin labels over drawing and zero-area cells, spike, illegal cell names, OpenRAM macros (below),
@@ -1220,15 +1311,35 @@ What cost a failed run, so that you do not repeat it elsewhere:
   `openram` in its name fails the design. 1.4.0 exempts by exact name the four cells that SRAM22 reuses as replica
   columns (`sky130_fd_bd_sram__openram_sp_cell_opt1_replica_ce`, `..._opt1_replica_cell`, `..._opt1a_cell`,
   `..._opt1a_replica_ce`). The fixed view of `sram22_2048x32m8w8` (16 820 cells) holds exactly these four and no
-  other matching name, so it passes this check;
+  other matching name, so the macro's own GDS passes this check. **A layout that Magic streamed out fails it.**
+  LibreLane (2.4.6 and 3.0.16 alike) lets Magic read a macro's GDS as a black box (`read_macro_gds_blackbox` in
+  `scripts/magic/common/read.tcl`), and Magic then writes every cell of the macro with a prefix that changes from
+  run to run (`D1_`, `DB_`). The exempted names no longer match, and the precheck reports "Found 4 OpenRAM
+  cell(s)" (seen on a wrapper with two macros, 2026-12-24). KLayout's stream-out of the same run keeps the names,
+  and the XOR between the two layouts shows no difference. Whether a design written with
+  `PRIMARY_GDSII_STREAMOUT_TOOL: klayout` passes the whole precheck was not known when this was written;
 - **SRAM22 under the precheck's KLayout decks (the macro alone, 2026-12-23):** BEOL, off-grid, zero-area and
   pin-label checks give no item. FEOL gives one: `lvtn.ENC.2` (n-well enclosure of lvtn, 0.38 µm, coincident edges
   exempt), in the cell `tapped_dff`. The rule entered the deck with its release 2026.11.05_01.00 (cf-precheck
   1.4.0). In that cell the lvtn shapes do not overlap the n-well at all (the intersection is empty), and the rule
   pairs two neighbouring edges 0.25 µm apart, so it looks like a false alarm of the rule. The item is the same with
-  KLayout 0.30.7 at 4 threads and with 0.29.4 at 1 thread. The precheck counts any item as a failure, so an SRAM22
-  design fails its FEOL check until ChipFoundry waives or fixes this. The optional Magic DRC on the macro was
-  stopped at 14 GB after 13 min, without a result. The macro inside a wrapper, and LVS on it, are not tested yet;
+  KLayout 0.30.7 at 4 threads, with 0.29.4 at 1 thread and with the image's 0.29.12 at 1 thread. The precheck
+  counts any item as a failure, so an SRAM22 design fails its FEOL check until ChipFoundry waives or fixes this.
+  The optional Magic DRC on the macro was stopped at 14 GB after 13 min, without a result;
+- **SRAM22 inside an OpenFrame wrapper (one project's test, 2026-12-24, tapeout set):** a wrapper around a test
+  macro with two memories passes 12 of the 14 checks. The two failures are the FEOL item above (now in the cell
+  `DB_tapped_dff`, same edges; the design adds none) and the OpenRAM check on Magic's prefixed names. LVS passes
+  with the memory extracted as an abstract (`"EXTRACT_ABSTRACT": ["sram22_2048x32m8w8"]` in the project's
+  `lvs/openframe_project_wrapper/lvs_config.json`). Times: 42 min for the macro, 85 min for the wrapper, 39 min
+  for the precheck (XOR 18, LVS 12), most of it Magic and KLayout reading the memories;
+- **Magic and the SRAM22 layout** (the same test). Magic needs about 18 min to read two memories, in each of
+  `Magic.StreamOut` and `Magic.WriteLEF`. It prints 94 messages "Unknown layer/datatype in boundary" per read
+  (six layer and datatype pairs in pieces of the foundry bit cell), and LibreLane's `MAGIC_CAPTURE_ERRORS`
+  (default on) then stops the flow at `Magic.WriteLEF`. With it off the flow goes on, and the XOR of Magic's
+  layout against KLayout's shows no difference. `MAGIC_DRC_USE_GDS: false` and `MAGIC_EXT_ABSTRACT_CELLS` keep
+  Magic's rule check and extraction on the abstract view; that rule check then gave 964 boxes (610 `nwell.4`
+  around the macros, the rest on the macros' pin row), which the precheck's KLayout decks did not confirm. The
+  macro grid of 9.1 connects both supplies on 2.4.6 too, with that version's `FP_PDN_*` names;
 - RTL and gate-level full-chip simulation of the wrapper, with the wrapper's pin order matching the template;
 - physical sign-off: Magic and KLayout DRC, netgen LVS, antenna check and repair (diodes on ports), density fill,
   decaps, IR drop; port buffers (5.1). Two open LibreLane issues touch the antenna repair of 3.0.0 to 3.0.17, and so
@@ -1241,7 +1352,7 @@ What cost a failed run, so that you do not repeat it elsewhere:
   gate-level simulation with pad models;
 - macro-first hierarchical hardening (tiles, many-macro power grid, halos, hold and skew at SRAM pins);
 - SRAM22 for tapeout: DRC waivers for the macro internals, a justification for any data-output slew waiver, the
-  `prBoundary` and `OBS` fixes checked against the precheck;
+  `prBoundary` and `OBS` fixes checked against the precheck, and met2 blocked over every macro (9.1);
 - min/max SDF gate-level simulation at the sign-off corners;
 - the shuttle's own tool versions when they differ from 12.1: the template still carries the 2025 tags, and the
   shuttle operator announces the pins of each run.
@@ -1297,3 +1408,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.28 | 2026-12-23 | corrections: the checker flagged clock-gate inputs or register clock pins, 2.3–3.2 h and 70 min before the attempts ended (3, 5.3); the median growth is 32 % over ten layouts (4); the logs cannot separate the load's share of the 50 min (0); `check_clock_nets.py` is a diagnostic, not a checklist item |
 | 6.29 | 2026-12-23 | a tapeout tool set beside the measurement tools (owner's decision): the shuttle template's PDK and LibreLane, cf-precheck with the image's Magic and Netgen, cvc_rv; smoke-tested, all 14 precheck checks pass on upstream's CI project (12.1). From the inbox, checked: SRAM22 gives one FEOL item under the precheck's decks (12.2); `harden_ladder.sh` tested only the newest violation count and missed a run, fixed; a routing that settles at a few hundred violations (5.3); `timing__setup_r2r__ws` can be too good (6.2); submit jobs from a clean shell (1) |
 | 6.30 | 2026-12-23 | corrections and one replay: the corrected watchdog rule stops none of 55 stored runs that converged, and what a plateau rule may not do (5.3); the skipped count is shown by a replay of the log; the awk errors were not separated from the Magic and Netgen versions (12.1); one job with 13 failed synthesis runs (1) |
+| 6.31 | 2026-12-24 | owner's decisions: a watchdog rule for stalled routing in `harden_ladder.sh`, replayed on 307 stored logs (5.3); a frequency met only at the typical corner may be reported when stated with the corner and the failing slack (6.2, 8.8). Tapeout set: the precheck runs with KLayout 0.29.12, and the `cf` and `ipm` commands are installed, with their traps (12.1). From the inbox, checked: one clock gate per register on a small core (routing, hold by construction, a falling-edge register file; 3); the SRAM22 view leaves met2 open to the router (9.1); LibreLane 2.4.6 checks timing at tt only, and other differences (12.1); a layout streamed out by Magic fails the precheck's OpenRAM check, SRAM22 in a wrapper passes 12 of 14 checks, Magic on the SRAM22 layout (12.2) |

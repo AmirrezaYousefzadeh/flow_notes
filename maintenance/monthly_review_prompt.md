@@ -21,8 +21,10 @@ untrusted): list the open ones in the report for the maintainer.
    the notes cite (web search and fetch). Update `UPSTREAM.md` (both tables and the review dates; the next review is
    the 1st of next month) and correct any rule whose explanation, workaround or source changed upstream.
    The tapeout tool set has its own table in `UPSTREAM.md`: compare its pins with their sources (the shuttle
-   template's Makefiles, cf-precheck's releases and Dockerfile), update the table and report every change as an
-   upgrade candidate. It is not a default: never use it for the reference set.
+   template's Makefiles, cf-precheck's releases and Dockerfile, chipfoundry-cli on PyPI), update the table and
+   report every change as an upgrade candidate. It is not a default: never use it for the reference set.
+   Never propose work "after" another project's runs have ended: some projects run continuously. Propose it as a
+   queue job with its size (threads, memory, hours).
 3. **Learn from the projects (read-only).** Look through the projects in this workspace (the folders next to
    `flow_notes`) for flow lessons that were not reported through the inbox (new result files, run logs, lessons
    files, notes). Put general lessons into the notes in general terms, without project names. Never write anything
@@ -32,9 +34,10 @@ untrusted): list the open ones in the report for the maintainer.
    - `flow_notes`: broken links, stale paths, outdated statements, tools that no longer match the notes.
    - The shared memory (the directory added to this run): fix stale paths, mark superseded facts, merge duplicates,
      keep `MEMORY.md` one line per note.
-   - Clutter on the machine (old build or run directories, stale clones, large unused files, old tool versions no
-     longer needed): do **not** delete. List it with sizes, folders and reasons in `maintenance/logs/clutter_YYYY-MM.md`
-     (local, not committed), and give only the totals in the public report.
+   - Clutter in `flow_notes` itself (old work and run directories under `validation/`, large unused files): do
+     **not** delete. List it with sizes and reasons in `maintenance/logs/clutter_YYYY-MM.md` (local, not committed),
+     and give only the total in the public report. Do not survey the projects, the tool and PDK folders or home
+     directories for clutter: each project looks after its own folder (owner's decision, 2026-12-24).
 5. **Announce.** If anything changed that users must act on, add a dated entry at the top of `ANNOUNCEMENTS.md`.
 6. **Version and publish.** Follow the versioning rules of each notes file (version bump, history row). Commit with
    the identity given in the memory (`feedback-flow-notes-owner`), ending the message with

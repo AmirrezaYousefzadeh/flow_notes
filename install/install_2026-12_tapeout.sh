@@ -5,7 +5,7 @@
 # Pins: chipfoundry/openframe_user_project (main, pushed 2026-12-02): Makefile (OPEN_PDKS_COMMIT, OPEN_PDKS_COMMIT_LVS,
 # CIEL_DATA_SOURCE) and openlane/Makefile (CF_LIBRELANE_TAG); cf-precheck from PyPI; cvc_rv as the precheck's
 # Dockerfile builds it (dependencies/Dockerfile of chipfoundry/cf-precheck).
-# Usage: install_2026-12_tapeout.sh <step>   steps: pdk | librelane | precheck | cvc | lvstools | versions
+# Usage: install_2026-12_tapeout.sh <step>   steps: pdk | librelane | precheck | cvc | lvstools | klayout | cfcli | versions
 # Each step goes through the job queue (jobq) with 2 threads. Nix builds run in the Nix daemon, outside the queue,
 # so every nix call is capped (--max-jobs 1 --cores 2), and the librelane step stops if Nix would compile a tool.
 set -euo pipefail
@@ -28,6 +28,11 @@ NIXPKGS=github:NixOS/nixpkgs/b3aad468604d3e488d627c0b43984eb60e75e782   # the re
 # Magic and Netgen of the precheck's image (dependencies/Dockerfile): tag and source hash (nix flake prefetch)
 MAGIC_VER=8.3.471;  MAGIC_SHA=sha256-7XpwC/Y6Y7MpgAq6X/i4HgOLgaxt59r4FTh2A1s/EAM=
 NETGEN_VER=1.5.272; NETGEN_SHA=sha256-ANyKOJpmeNI47MkUolqx9k3sGfiWTqYg0zi9JqTDLSI=
+# KLayout of the precheck's image. nixpkgs carried 0.29.12 from 2025-03-06 to 2025-03-24; this revision of 2025-03-21
+# is in the public binary cache, so the step downloads (about 200 MB) and compiles nothing.
+KLAYOUT_VER=0.29.12
+KLAYOUT_NIXPKGS=github:NixOS/nixpkgs/44a28f26c861221553912743e3ac3a0812030657
+CFCLI_VER=2.8.0                                        # chipfoundry-cli on PyPI (the commands cf and ipm), 2026-12-04
 
 shell_versions='python3 -m librelane --version | head -n 3; openroad -version; sta -version; yosys -V
   klayout -v; magic --version </dev/null || true; (timeout 20 netgen -batch quit 2>&1 || true) | grep -m1 -i netgen || true'
@@ -119,6 +124,27 @@ case "${1:?step}" in
     "$T/magic-$MAGIC_VER/bin/magic" --version </dev/null
     (timeout 20 "$T/netgen-$NETGEN_VER/bin/netgen" -batch quit 2>&1 || true) | grep -m1 -i netgen
     ;;
+  klayout)
+    # Added 2026-12-24. KLayout at the version of the precheck's image, for tools/cf_precheck.sh only: the tapeout
+    # LibreLane keeps its own 0.29.4. Stops if Nix would compile anything.
+    dry=$("${NIX[@]}" build --dry-run "$KLAYOUT_NIXPKGS#klayout" 2>&1 || true)
+    echo "$dry" | grep -i "will be" || true
+    if echo "$dry" | grep -q "will be built"; then echo "Nix would compile: stopped. Ask the maintainer."; exit 3; fi
+    "${NIX[@]}" build "${CAP[@]}" --out-link "$T/klayout-$KLAYOUT_VER" "$KLAYOUT_NIXPKGS#klayout"
+    QT_QPA_PLATFORM=offscreen "$T/klayout-$KLAYOUT_VER/bin/klayout" -v
+    ;;
+  cfcli)
+    # Added 2026-12-24. ChipFoundry's command-line tools (cf, and ipm of cf-ipm) in their own Python environment.
+    # The step configures nothing: no key, no login, no project. See the traps in sky130 notes 12.1 before use.
+    V=$T/chipfoundry-cli-$CFCLI_VER
+    [[ -x $V/bin/cf ]] || {
+      python3 -m venv "$V"
+      PYTHONPATH= "$V/bin/pip" install -q --no-cache-dir "chipfoundry-cli==$CFCLI_VER"; }
+    PYTHONPATH= "$V/bin/pip" freeze > "$V/manifest.txt"
+    grep -i -E "^(chipfoundry-cli|cf-ipm|paramiko|textual)=" "$V/manifest.txt"
+    CF_SKIP_VERSION_CHECK=1 "$V/bin/cf" --version
+    "$V/bin/ipm" --version || true
+    ;;
   versions)
     "${NIX[@]}" develop "${CAP[@]}" --accept-flake-config "$LLT" -c bash -c "$shell_versions"
     "$PC/bin/cf-precheck" --version
@@ -126,6 +152,8 @@ case "${1:?step}" in
     "$T/magic-$MAGIC_VER/bin/magic" --version </dev/null
     (timeout 20 "$T/netgen-$NETGEN_VER/bin/netgen" -batch quit 2>&1 || true) | grep -m1 -i netgen
     "$T/.gcroots/gawk/bin/awk" --version | head -n 1
+    [[ -x $T/klayout-$KLAYOUT_VER/bin/klayout ]] && QT_QPA_PLATFORM=offscreen "$T/klayout-$KLAYOUT_VER/bin/klayout" -v
+    [[ -x $T/chipfoundry-cli-$CFCLI_VER/bin/cf ]] && CF_SKIP_VERSION_CHECK=1 "$T/chipfoundry-cli-$CFCLI_VER/bin/cf" --version
     for r in "$PDK_REV" "$PDK_LVS_REV"; do grep -h open_pdks "$P/sky130_${r:0:7}/sky130A/SOURCES" | head -n 1; done
     ;;
   *) echo "unknown step $1"; exit 2 ;;

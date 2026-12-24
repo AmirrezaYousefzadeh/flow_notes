@@ -38,6 +38,9 @@
 #   then runs in two LibreLane calls on the same run directory (--to OpenROAD.DetailedPlacement, --from OpenROAD.CTS).
 #   tools/firm_clock_gates.tcl is the workaround for the lost clock-gate inputs above.
 #   watchdog: WD_VIOL3 [500000] after 3 routing iterations, WD_VIOL6 [20000] after 6, WD_VIOL10 [3000] after 10,
+#             WD_STALL_ITERS [5] and WD_STALL_VIOL [100]: stop a routing that stalls, i.e. when the lowest count so
+#             far is above WD_STALL_VIOL and no later iteration has beaten it for WD_STALL_ITERS finished iterations
+#             (WD_STALL_ITERS=0 switches this rule off);
 #             WD_IDLE_H [12] hours without a finished iteration, WD_MAX_H [36] hours for any attempt;
 #             WD_POLL_S [60]: seconds between its checks
 #   JOBQ_THREADS (set by jobq on the reference installation; default 4): routing threads (DRT_THREADS) and LibreLane's worker limit (-j; also caps the parallel
@@ -68,7 +71,8 @@ trap '[[ -n "$ACTIVE" ]] && stop_group "$ACTIVE"' INT TERM EXIT
 
 watchdog() {       # <run dir> [hold retry]: stop the active attempt when detailed routing cannot converge, or, in a
                    # hold retry, when the hold repair after CTS found nothing; prints the reason
-  local run="$1" retry="${2:-}" seen=0 checked=0 i last_change start now log reason prev gap poll="${WD_POLL_S:-60}"
+  local run="$1" retry="${2:-}" seen=0 checked=0 best=0 besti=0 i last_change start now log reason prev gap
+  local poll="${WD_POLL_S:-60}" stall="${WD_STALL_ITERS:-5}"
   last_change=$(date +%s); start=$last_change; prev=$last_change
   while kill -0 "$ACTIVE" 2> /dev/null; do
     sleep "$poll"
@@ -87,10 +91,18 @@ watchdog() {       # <run dir> [hold retry]: stop the active attempt when detail
       [[ $n -ne $seen ]] && { seen=$n; last_change=$now; }
       # LibreLane writes the step's log in 8 kB blocks, so several iterations can arrive at once: test every count
       # that is new since the last look, not only the newest (a run at 3 500 after 10 iterations was missed that way)
+      (( n < checked )) && checked=0                       # another log than at the last look: start again
       for (( i = checked; i < n; i++ )); do
+        if (( i == 0 || v[i] < best )); then best=${v[i]}; besti=$i; fi
         if (( (i >= 2 && v[i] > ${WD_VIOL3:-500000}) || (i >= 5 && v[i] > ${WD_VIOL6:-20000})
               || (i >= 9 && v[i] > ${WD_VIOL10:-3000}) )); then
           reason="${v[i]} routing violations after $(( i + 1 )) iterations"; break
+        fi
+        # A routing that stalls: the count stays at a few hundred, iterations still finish (so the idle rule is
+        # silent) and get slower. One such run was at 321 after 48 iterations and 12.4 h. Converged runs pause for
+        # a few iterations only near zero, hence the level.
+        if (( stall > 0 && i - besti >= stall && best > ${WD_STALL_VIOL:-100} )); then
+          reason="routing stalled: no count below $best for $(( i - besti )) iterations (iteration $(( i + 1 )))"; break
         fi
       done
       checked=$n

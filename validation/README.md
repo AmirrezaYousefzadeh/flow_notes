@@ -125,15 +125,20 @@ The tapeout tool set (sky130 notes 12.1) is not part of the reference set, and n
 | `precheck` with `PROJECT=template` | the same on the template as shipped (`0f56ea6`) | 14 of 14 pass, 3 min |
 | `feol <gds>` | the precheck's FEOL deck on one layout, one thread | the fixed SRAM22 macro: 1 item (`lvtn.ENC.2`), 3.5 min |
 
+On 2026-12-24 the precheck's KLayout became 0.29.12, the version of ChipFoundry's image (the runs above used the
+0.29.4 of the LibreLane shell). Repeated with it: 14 of 14 checks pass on both projects (2.5 min each, `tools.info`:
+KLayout 0.29.12, Magic 8.3.471), and the SRAM22 macro gives the same single FEOL item with the same edge pair.
+
 With the Magic 8.3.489 and Netgen 1.5.278 of the LibreLane shell, LVS and the output-enable check failed on both
 projects; they pass with the 8.3.471 and 1.5.272 of the precheck's image. This is a smoke test: the set runs and
 reproduces upstream's own test. It is not a validation, and no design of the reference set was hardened with it.
 
 ## Previous procedure
 
-Until 2026-10-29 only the SRAM22 design was validated, with a private copy of its project's flow (`neat_ref/`, not in
-git; `run_validation.sh`) and ORFS's own `gcd` example (`run_orfs_check.sh`). Its summaries are in `results/old`,
-`results/new`, `results/openlane2_newpdk` and `results/orfs_gcd_*`.
+Until 2026-10-29 only the SRAM22 design was validated, with a private copy of its project's flow and ORFS's own
+`gcd` example (`run_orfs_check.sh`). Its summaries are in `results/old`, `results/new`, `results/openlane2_newpdk`
+and `results/orfs_gcd_*`. The private copy and its script (`run_validation.sh`) were removed on 2026-12-24; the
+script is in the git history.
 
 ## 2026-10-24: LibreLane 3.0.16, open_pdks 8afc834, OSS CAD Suite 2026-10-24, ORFS ef2cb37
 
