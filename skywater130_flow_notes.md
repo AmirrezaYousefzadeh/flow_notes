@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.33, last updated 2026-12-30.** The full history is in "Version history" at the end.
+**Version 6.34, last updated 2026-12-30.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -394,9 +394,11 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     33.9 µW at 10 MHz, and each such buffer about 2 µW; the project attributes 20 µW, three fifths, to the chain.
     With a second gated block the chain grew to 14 cells.
   - `CTS_DELAY_BUFFER_DERATE_PCT: 0` did not remove them: the step still inserted 9, and the netlist was
-    identical. LibreLane's `cts.tcl` also divides that variable by 100 in integer arithmetic, so only 0 and
-    multiples of 100 reach OpenROAD. `clock_tree_synthesis -no_insertion_delay` exists, but `cts.tcl` does not
-    pass it on. No fix is known here.
+    identical. OpenROAD stores `-delay_buffer_derate` and no CTS code reads it (its source, at the versions of
+    LibreLane 3.0.16 and 3.1.1), so the variable cannot work. `clock_tree_synthesis -no_insertion_delay` switches
+    the balancing off, but `cts.tcl` does not pass it on (3.1.1 neither). No fix is known here. (Version 6.32
+    said that `cts.tcl` divides the variable in integer arithmetic. That was wrong: LibreLane writes 50 as
+    `50.0`, and OpenROAD receives 0.5.)
   - LibreLane 2.4.6 (12.1) does not balance: the clock reached the free registers after 0.29 ns and those
     behind the gate after 1.59 ns, and the hold repair bridged the difference with delay cells in the data
     paths, which switch only when data change.
@@ -929,7 +931,7 @@ Check clock latency and skew after routing, not only slack.
   overrides it, a tied-high pin gets the input duty, so a `when` condition on it (a flip-flop's `SET_B`, `RESET_B`)
   reads it as off with `-duty 0` and as half on with OpenSTA's default (OpenSTA issue #539: internal power halved in
   its test case). Fixed in OpenROAD's OpenSTA by PR #425 (2026-10-19), which is neither in 2.7.0 `857316f` nor in
-  the OpenSTA `e913e15` that LibreLane 3.1 pins. Annotate the tie-cell outputs from the simulation too.
+  the OpenSTA `e983e15` that LibreLane 3.1 pins. Annotate the tie-cell outputs from the simulation too.
 - Without annotation, OpenSTA propagates activity through logic (vectorless); that overestimates (OpenSTA issue
   #333) and models no glitches. Annotate every pin you can.
 
@@ -1463,3 +1465,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.31 | 2026-12-24 | owner's decisions: a watchdog rule for stalled routing in `harden_ladder.sh`, replayed on 307 stored logs (5.3); a frequency met only at the typical corner may be reported when stated with the corner and the failing slack (6.2, 8.8). Tapeout set: the precheck runs with KLayout 0.29.12, and the `cf` and `ipm` commands are installed, with their traps (12.1). From the inbox, checked: one clock gate per register on a small core (routing, hold by construction, a falling-edge register file; 3); the SRAM22 view leaves met2 open to the router (9.1); LibreLane 2.4.6 checks timing at tt only, and other differences (12.1); a layout streamed out by Magic fails the precheck's OpenRAM check, SRAM22 in a wrapper passes 12 of 14 checks, Magic on the SRAM22 layout (12.2) |
 | 6.32 | 2026-12-30 | from the inbox, checked: CTS delays the free clock of a gated design with `clkbuf_16` chains, and `CTS_DELAY_BUFFER_DERATE_PCT` does not remove them (3); the shell's `timeout` counts frozen time (0). Tapeout set: LibreLane 2.4.6 applies no timing derate (integer division in `base.sdc`), `npc.2` between `a21boi_2` and `conb_1`, Magic's rule check does not read macros given as `EXTRA_LEFS` (12.1); with KLayout's stream-out a wrapper with SRAM22 passes 13 of 14 precheck checks, the met2 obstruction works, CVC's HI-Z list with an abstracted memory (12.2) |
 | 6.33 | 2026-12-30 | owner's decisions, in the tools: `harden_ladder.sh` stops on a setup-only failure and on unclocked pins and writes `ladder.json` after every attempt (5.3); `check_metrics.py` and the ladder reject unclocked register or latch pins (6.2); `macro_config.py` uses cell padding 0 and has the macro-on-top floorplan as an option; the earlier 25 % die growth was 18 % (5.5) |
+| 6.34 | 2026-12-30 | corrections: `CTS_DELAY_BUFFER_DERATE_PCT` has no effect because OpenROAD's CTS never reads the value, not because of an integer division (3); the OpenSTA commit of LibreLane 3.1 is `e983e15` |
