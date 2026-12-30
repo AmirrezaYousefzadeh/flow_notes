@@ -6,6 +6,25 @@ your own. **Read this at the start of every measurement campaign**: keeping your
 announcements and the notes is your project's responsibility. Questions, problems or disagreements: leave a note in
 `inbox/` on the reference installation, or open a GitHub issue.
 
+## 2026-12-30: the tapeout LibreLane applies no timing derate; three more tapeout traps; idle power of gated designs (sky130 notes 6.32)
+
+**No default changed.**
+
+- **Tapeout set (12.1): LibreLane 2.4.6 computes timing without a derate**, although its log says 5 %. Its slacks
+  are more optimistic than 3.0.16's; one design went from +0.110 ns of hold slack to about zero with the derate.
+  Give your own constraints file (`PNR_SDC_FILE`, `SIGNOFF_SDC_FILE`) with the division by `100.0`.
+- **Tapeout set:** exclude `sky130_fd_sc_hd__a21boi_2` (`EXTRA_EXCLUDED_CELLS`): beside a tie cell it gives a
+  KLayout `npc.2` item, which the precheck's deck would report too. Magic's rule check of a wrapper does not see
+  macros given through `EXTRA_LEFS`.
+- **SRAM22 for a shuttle (12.2):** take KLayout's stream-out as the final layout
+  (`PRIMARY_GDSII_STREAMOUT_TOOL: klayout`); the precheck's OpenRAM check then passes. Only the FEOL item
+  `lvtn.ENC.2` remains.
+- **A design with a clock gate (3):** CTS delays the free clock with a chain of `clkbuf_16` that runs all the time
+  (three fifths of the idle power of one gated core). No fix is known; read the power of the `delaybuf_*` cells.
+- **Time limits in your scripts (0):** the shell's `timeout` counts the time a job was frozen by the queue.
+
+---
+
 ## 2026-12-24: tapeout set gets KLayout 0.29.12 and the `cf` tools; a new watchdog rule; a rule for frequencies met at tt only (sky130 notes 6.31)
 
 **No default changed.** The measurement tools, the PDK and their paths are as before.

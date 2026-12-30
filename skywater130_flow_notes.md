@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.31, last updated 2026-12-24.** The full history is in "Version history" at the end.
+**Version 6.32, last updated 2026-12-30.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -95,6 +95,8 @@ projects at once. These are its rules; on any shared machine similar rules are w
   - **Your job may be frozen.** When free memory runs low, the queue freezes a whole job (it stops where it is and its
     memory goes to swap) and resumes it later: it loses no work, only time, possibly hours. Anything in your job
     that measures wall-clock time (a routing watchdog, a timeout) must not count frozen time (section 5.3).
+    The shell's `timeout` does count it: a stopped `timeout 20 sleep 60`, resumed after 30 s, kills its child at
+    once. For a limit whose failure would be blamed on the design, count processor time, not clock time.
   - **Waiting for CPUs is not subtracted either.** On a busy machine a step can take much longer for reasons that are
     not the design's. Two global-routing rounds that shared the machine with another long job and 11 smaller ones
     took about 50 min more than the later rounds, inside an 8 h limit (the later rounds were shared too, so the logs
@@ -383,6 +385,22 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     version met hold in the tapeout set only with the shuttle template's larger margins, which cost 890 hold
     cells (20 269 cells in all, against 11 692). The price of the falling edge is half a cycle on the path into
     the register file.
+- **With a clock gate in a design, CTS delays the free clock with large buffers, and they run all the time.**
+  OpenROAD's CTS treats a clock gate as a sink with an insertion delay and balances the registers left on the
+  free clock against the tree behind the gate (`CTS-0033 Balancing latency`, `CTS-0036 inserted N delay buffers`).
+  The buffers are `clkbuf_16` in a chain, named `delaybuf_N_clk`, each driving only the next.
+  - Measured (2026-12-24, LibreLane 3.0.16, settings of 5.1) on a core behind one `dlclkp_1` (626 flip-flops
+    behind it, about 20 on the free clock): CTS inserted 9 delay buffers. With the gate closed the design drew
+    33.9 µW at 10 MHz, and each such buffer about 2 µW; the project attributes 20 µW, three fifths, to the chain.
+    With a second gated block the chain grew to 14 cells.
+  - `CTS_DELAY_BUFFER_DERATE_PCT: 0` did not remove them: the step still inserted 9, and the netlist was
+    identical. LibreLane's `cts.tcl` also divides that variable by 100 in integer arithmetic, so only 0 and
+    multiples of 100 reach OpenROAD. `clock_tree_synthesis -no_insertion_delay` exists, but `cts.tcl` does not
+    pass it on. No fix is known here.
+  - LibreLane 2.4.6 (12.1) does not balance: the clock reached the free registers after 0.29 ns and those
+    behind the gate after 1.59 ns, and the hold repair bridged the difference with delay cells in the data
+    paths, which switch only when data change.
+  - If the idle power of a gated design matters, read the per-instance power of the `delaybuf_*` cells.
 - **Mind the names that hierarchy creates.** `(* keep_hierarchy *)` modules and generate blocks become escaped names
   with dots and slashes in the routed netlist. That is allowed, but then you must use the renaming of section 5.4.
 - **No unintended latches.** Check that the latch and flip-flop counts after synthesis equal what the RTL declares.
@@ -1232,6 +1250,23 @@ How to use it:
     the numbers are in the `state_in.json` of the last step.
   - A macro that goes into the OpenFrame wrapper needs `FP_PDN_MULTILAYER: false` (the template writes its old
     name, `"DESIGN_IS_CORE": 0`), so that its own power grid stops at met4.
+  - **It applies no timing derate.** The log says "Setting timing derate to: 5%", but `scripts/base.sdc` (lines
+    72 and 73) computes `TIME_DERATING_CONSTRAINT / 100` in Tcl with the integer 5, which is 0, so both derates
+    are 1. LibreLane 3.0.16 divides by `100.0`; the two files differ in these two lines only. In a hold path of
+    a run with the default constraints, the shared clock buffer has the same delay in the launch and the capture
+    part, and the clock reconvergence pessimism is 0. The slacks are therefore more optimistic than 3.0.16's
+    for the same layout. Measured on three designs: the least hold slack fell from −0.215 to −0.299 ns, from
+    +0.111 to +0.107 ns, and from +0.110 ns to between −0.001 and +0.08 ns (the last on paths from the free
+    clock into a gated clock, where 1.4 ns of clock path are not shared). Fix that was tried: the design's own
+    constraints through `PNR_SDC_FILE` and `SIGNOFF_SDC_FILE`, the text of `base.sdc` with `/ 100.0`.
+  - **KLayout's rule check can report `npc.2` where `a21boi_2` abuts a tie cell `conb_1`** (poly-cut shapes
+    0.255 µm apart, limit 0.27; one place, counted in the cell and at the top). It depends on the neighbour: 14
+    earlier runs with the cell were clean. Magic's check gives 0 there. The precheck's FEOL deck has the same
+    rule. With `EXTRA_EXCLUDED_CELLS: ["sky130_fd_sc_hd__a21boi_2"]` the rerun was clean. The PDK's own lists
+    already exclude `a21boi_0` and `a21boi_1`. Other cells beside `conb_1` were not tested.
+  - **Magic's rule check of the wrapper does not see macros given through `EXTRA_LEFS`** (the template's way):
+    with `MAGIC_DRC_USE_GDS: false` it prints "Cell ... couldn't be read" and its "0 items" say nothing about
+    the macro.
 - **The `cf` command-line tools** (`/media/hardware_design_tools/chipfoundry-cli-2.8.0/bin/cf`, and `ipm` beside
   it) are installed as the shuttle's instructions ask, and nothing more: only `--version` and `--help` were run
   on the reference installation. Read this before the first use:
@@ -1316,8 +1351,9 @@ What cost a failed run, so that you do not repeat it elsewhere:
   `scripts/magic/common/read.tcl`), and Magic then writes every cell of the macro with a prefix that changes from
   run to run (`D1_`, `DB_`). The exempted names no longer match, and the precheck reports "Found 4 OpenRAM
   cell(s)" (seen on a wrapper with two macros, 2026-12-24). KLayout's stream-out of the same run keeps the names,
-  and the XOR between the two layouts shows no difference. Whether a design written with
-  `PRIMARY_GDSII_STREAMOUT_TOOL: klayout` passes the whole precheck was not known when this was written;
+  and the XOR between the two layouts shows no difference. **With `PRIMARY_GDSII_STREAMOUT_TOOL: klayout` in
+  the macro's and the wrapper's configuration the OpenRAM check passes** (the same wrapper, 2026-12-24): 13 of
+  14 checks, and the one failure is the FEOL item below;
 - **SRAM22 under the precheck's KLayout decks (the macro alone, 2026-12-23):** BEOL, off-grid, zero-area and
   pin-label checks give no item. FEOL gives one: `lvtn.ENC.2` (n-well enclosure of lvtn, 0.38 µm, coincident edges
   exempt), in the cell `tapped_dff`. The rule entered the deck with its release 2026.11.05_01.00 (cf-precheck
@@ -1340,6 +1376,13 @@ What cost a failed run, so that you do not repeat it elsewhere:
   Magic's rule check and extraction on the abstract view; that rule check then gave 964 boxes (610 `nwell.4`
   around the macros, the rest on the macros' pin row), which the precheck's KLayout decks did not confirm. The
   macro grid of 9.1 connects both supplies on 2.4.6 too, with that version's `FP_PDN_*` names;
+- **The met2 obstruction of 9.1 works** (the same test, second run): with `ROUTING_OBSTRUCTIONS` on met2 from
+  1 µm above each memory's pin row to its top edge, no routed met2 lay over the memories, and routing still
+  ended with 0 violations;
+- **What the precheck's LVS pass means with the memory abstracted:** both netlists hold the memory instances
+  without devices. The CVC step then lists 256 "HI-Z Inputs" (the check still passes): the transistors of the
+  64 buffers that the memories' data outputs drive, because a black box drives nothing. A real floating input
+  would hide in that list, so read it;
 - RTL and gate-level full-chip simulation of the wrapper, with the wrapper's pin order matching the template;
 - physical sign-off: Magic and KLayout DRC, netgen LVS, antenna check and repair (diodes on ports), density fill,
   decaps, IR drop; port buffers (5.1). Two open LibreLane issues touch the antenna repair of 3.0.0 to 3.0.17, and so
@@ -1409,3 +1452,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.29 | 2026-12-23 | a tapeout tool set beside the measurement tools (owner's decision): the shuttle template's PDK and LibreLane, cf-precheck with the image's Magic and Netgen, cvc_rv; smoke-tested, all 14 precheck checks pass on upstream's CI project (12.1). From the inbox, checked: SRAM22 gives one FEOL item under the precheck's decks (12.2); `harden_ladder.sh` tested only the newest violation count and missed a run, fixed; a routing that settles at a few hundred violations (5.3); `timing__setup_r2r__ws` can be too good (6.2); submit jobs from a clean shell (1) |
 | 6.30 | 2026-12-23 | corrections and one replay: the corrected watchdog rule stops none of 55 stored runs that converged, and what a plateau rule may not do (5.3); the skipped count is shown by a replay of the log; the awk errors were not separated from the Magic and Netgen versions (12.1); one job with 13 failed synthesis runs (1) |
 | 6.31 | 2026-12-24 | owner's decisions: a watchdog rule for stalled routing in `harden_ladder.sh`, replayed on 307 stored logs (5.3); a frequency met only at the typical corner may be reported when stated with the corner and the failing slack (6.2, 8.8). Tapeout set: the precheck runs with KLayout 0.29.12, and the `cf` and `ipm` commands are installed, with their traps (12.1). From the inbox, checked: one clock gate per register on a small core (routing, hold by construction, a falling-edge register file; 3); the SRAM22 view leaves met2 open to the router (9.1); LibreLane 2.4.6 checks timing at tt only, and other differences (12.1); a layout streamed out by Magic fails the precheck's OpenRAM check, SRAM22 in a wrapper passes 12 of 14 checks, Magic on the SRAM22 layout (12.2) |
+| 6.32 | 2026-12-30 | from the inbox, checked: CTS delays the free clock of a gated design with `clkbuf_16` chains, and `CTS_DELAY_BUFFER_DERATE_PCT` does not remove them (3); the shell's `timeout` counts frozen time (0). Tapeout set: LibreLane 2.4.6 applies no timing derate (integer division in `base.sdc`), `npc.2` between `a21boi_2` and `conb_1`, Magic's rule check does not read macros given as `EXTRA_LEFS` (12.1); with KLayout's stream-out a wrapper with SRAM22 passes 13 of 14 precheck checks, the met2 obstruction works, CVC's HI-Z list with an abstracted memory (12.2) |
