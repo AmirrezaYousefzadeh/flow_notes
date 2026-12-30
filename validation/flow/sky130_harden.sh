@@ -3,10 +3,11 @@
 # hardening policy (5.3): tools/harden_ladder.sh over the design's utilisations, accepted only when the 9-corner own
 # sign-off passes (sky130_signoff.sh). Designs with SRAM22 macros are synthesised first, for the standard-cell area of
 # their absolute floorplan (tools/macro_config.py, one utilisation).
+# MACRO_CONFIG_ARGS (environment): more options for macro_config.py, e.g. "--floorplan top" or "--padding 2".
 # Usage: sky130_harden.sh <design dir> <work dir>
 # Result: <work dir>/runs/accepted, <work dir>/ladder.json, <work dir>/harden.json; exit status 0 when accepted.
 set -euo pipefail
-[[ $# -eq 2 ]] || { sed -n '6p' "$0"; exit 2; }
+[[ $# -eq 2 ]] || { sed -n '7p' "$0"; exit 2; }
 source "$(dirname "$0")/env.sh"
 load_design "$1"
 mkdir -p "$2"; WORK="$(cd "$2" && pwd)"
@@ -56,7 +57,8 @@ if [[ -n "${MACRO_INSTANCES:-}" ]]; then
   [[ ${#U_LIST[@]} -eq 1 ]] || { echo "a macro design takes one utilisation (absolute floorplan)"; exit 2; }
   echo "==== $NAME: synthesis first, for the standard-cell area of the macro floorplan  ($(date '+%F %H:%M'))"
   cp "$CFG" "$WORK/config_synth.yaml"
-  python3 "$TOOLS/macro_config.py" "$WORK/config_synth.yaml" "$SRAM22" "$MACRO_CELL" $MACRO_INSTANCES --synthesis-only
+  python3 "$TOOLS/macro_config.py" "$WORK/config_synth.yaml" "$SRAM22" "$MACRO_CELL" $MACRO_INSTANCES --synthesis-only \
+    ${MACRO_CONFIG_ARGS:-}
   ( cd "$WORK" && _OPENLANE_MAX_CORES="$THREADS" in_librelane python3 -m librelane -j "$THREADS" \
       --pdk-root "$PDK_ROOT" --pdk "$PDK" --manual-pdk --run-tag synth --overwrite --to Yosys.Synthesis \
       config_synth.yaml ) > "$WORK/synth.log" 2>&1 || { tail -n 20 "$WORK/synth.log"; exit 1; }
@@ -64,7 +66,7 @@ if [[ -n "${MACRO_INSTANCES:-}" ]]; then
 print(json.load(open(s))["metrics"]["design__instance__area"])' "$WORK")
   echo "   standard-cell area after synthesis: $STD_AREA µm²"
   python3 "$TOOLS/macro_config.py" "$CFG" "$SRAM22" "$MACRO_CELL" $MACRO_INSTANCES \
-    --std-area "$STD_AREA" --utilisation "${U_LIST[0]}"
+    --std-area "$STD_AREA" --utilisation "${U_LIST[0]}" ${MACRO_CONFIG_ARGS:-}
 fi
 
 export DESIGN_DIR="$D" SIGNOFF_CMD="$FLOW/sky130_signoff.sh" LIBRELANE PDK_ROOT PDK

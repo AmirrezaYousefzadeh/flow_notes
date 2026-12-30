@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.32, last updated 2026-12-30.** The full history is in "Version history" at the end.
+**Version 6.33, last updated 2026-12-30.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -478,7 +478,7 @@ flow's template (`tools/reference_flow/config.template.yaml`) is an example, wit
 | `CTS_APPLY_NDR` | `none` for designs with many gated clock nets (LibreLane default `half`) | With the default 2×-spacing rule on the upper clock nets, LibreLane 3.0.16's global router aborted with `GRT-0228/0229` ("edge usage exceeds the maximum allowed") on a core with 3 743 gated clock nets, at 50, 30 and 20 % utilisation; `GRT_ALLOW_CONGESTION` does not cover it in our version (OpenROAD PR #11754, 2026-10-15, makes that guard honour `-allow_congestion`). The clock-net detours with clock NDRs are open upstream and got worse in OpenROAD 26Q4, which LibreLane 3.1 ships (issue #11653). Two PRs for it were merged on 2026-11-05 and 11-06 (#11963, #12039), after the `26Q4` tag, so LibreLane 3.1's OpenROAD does not have them, and the issue is still open. OpenLane 2 applied no clock NDR, so `none` also keeps results comparable. A latch memory with one gated clock per row is such a design: on a 158 000-cell latch core with 165 gated clocks, LibreLane's global router dropped the rule on 725 clock nets "to reduce congestion" (`GRT-0273 Disabled NDR`), and the core did not route at 30 % (209 796 violations after 7 iterations, 27 h) or 20 % (still in global routing after 36 h); OpenLane 2, without the rule, had routed it at 30 %. That the rule alone caused this is not tested. `GRT-0273` warnings in the global-routing log mean the rule costs routability: set `none`. A 34 000-cell core with 155 clock gates showed them too with `half` (64 clock nets with drive-2 cells, 6–8 with drive 1); With `none`, the drive-1 netlist still did not route at 40 % (same synthesis netlist and settings, port buffers on; 2026-11-09): 27 234 violations after 8 iterations instead of 88 820, stopped by the watchdog. So the rule costs routability there, but the drive-1 netlist's lost utilisation step (1.1) is not the rule's alone. Six other drive-1 adder-tree cores of that family (25 000–59 000 cells, 152–155 clock gates, no port buffers, `none`) routed at 40 % in 6–9 iterations. |
 | `CTS_ROOT_BUFFER` | the PDK's `sky130_fd_sc_hd__clkbuf_16` (kept; `clkbuf_4` measured on 2026-11-22, not a rule) | OpenROAD `dcf3613`'s CTS uses this cell far beyond the root: at the root of every clock net (the port and each clock-gate output, `clkbuf_0_*`), for the last tree level above the leaf buffers (`clkbuf_<level>_<n>__f_*`), for the register sub-trees (`clkbuf_regs_*`) and for the delay buffers that balance latencies (`delaybuf_*`). On the reference adder-tree core (155 clock gates, remedy A) that made 523 `clkbuf_16` beside 393 `clkbuf_8`. With `clkbuf_4` on the same netlist: power −6.7 % (0.374 → 0.348 µW; the clock part after the root-clock correction −32 %, logic and flip-flops unchanged) and cell area −1.8 %. The cost is hold. Clock latencies rose by a fifth (mean 2.18 → 2.64 ns at `max_tt`), and the worst gated clock's hold skew from 0.93 to 1.80 ns. The first attempt failed hold after routing by 42 ps at tt and ff (7 endpoints in one gated clock); the 0.2 ns retry passed with 35 hold buffers, so hardening took 239 instead of 103 min. Fine-grained clock gating multiplies these buffers: a decoder with one clock gate per neuron (6–8 flip-flops each) had 3 828 `clkbuf_16` among 4 221 clock buffers, 0.58 µW in the per-neuron clock trees, and 9.1 % more power than with one gate per group (one session). State the root buffer if you change it. |
 | `PL_RESIZER_SETUP_SLACK_MARGIN`, `GRT_RESIZER_SETUP_SLACK_MARGIN` | 0 for latch memories timed without waivers (defaults 0.05 and 0.025 ns) | Latches borrow time and report a setup slack of exactly 0; with a positive margin every weight latch is a "violation" that no move can improve, and `repair_timing` looped 80 000 times in an hour without changing anything. Sign-off still requires slack ≥ 0. |
-| utilisation / density | density = utilisation + 10 %, at most 95 % | This equals the flow's default (utilisation + 5 × cell padding + 10, with padding 0 on sky130); with the cell padding of 2 used for SRAM22 floorplans (5.5) the default would be +20. A large ROM core closed at 20 % and not at 30 %; the same netlist at 30 % and 20 % differed by 7 % in power. Large tables of constants in the logic that are read every cycle (time-multiplexed weights: 18 432 and 32 768 8-bit constants feeding 16 multiply-add units) are harder still. The repair after placement added about 10 000 and 17 000 buffers, and legalisation failed (`DPL-0036`) at 30 % for the smaller table and at 50 and 40 % for the larger. The smaller closed at 25 % with a wider legalisation range (`PL_MAX_DISPLACEMENT_X: 1000`, `PL_MAX_DISPLACEMENT_Y: 400`; defaults 500 and 100; both changed at once) and kept 6 299 slew violations at nominal tt (62 with the weights in SRAM22). The larger passed placement at 30 % but did not route (61 515 violations after 7 iterations; sparser not tried). The tables also cost energy: 25.0 of 32.8 pJ per multiply-add, against 3.8 of 11.1 pJ for SRAM22 reads of the same weights. Small logic cores route at 60 %; latch and register-file cores only at 20–30 % (seven 60 % attempts were hopeless after 7 h). LibreLane can need a lower utilisation than OpenLane 2 (1.1). |
+| utilisation / density | density = utilisation + 10 %, at most 95 % | This equals the flow's default (utilisation + 5 × cell padding + 10, with padding 0 on sky130); with a cell padding of 2 (the setting of SRAM22 floorplans until 2026-12-30, 5.5) the default would be +20. A large ROM core closed at 20 % and not at 30 %; the same netlist at 30 % and 20 % differed by 7 % in power. Large tables of constants in the logic that are read every cycle (time-multiplexed weights: 18 432 and 32 768 8-bit constants feeding 16 multiply-add units) are harder still. The repair after placement added about 10 000 and 17 000 buffers, and legalisation failed (`DPL-0036`) at 30 % for the smaller table and at 50 and 40 % for the larger. The smaller closed at 25 % with a wider legalisation range (`PL_MAX_DISPLACEMENT_X: 1000`, `PL_MAX_DISPLACEMENT_Y: 400`; defaults 500 and 100; both changed at once) and kept 6 299 slew violations at nominal tt (62 with the weights in SRAM22). The larger passed placement at 30 % but did not route (61 515 violations after 7 iterations; sparser not tried). The tables also cost energy: 25.0 of 32.8 pJ per multiply-add, against 3.8 of 11.1 pJ for SRAM22 reads of the same weights. Small logic cores route at 60 %; latch and register-file cores only at 20–30 % (seven 60 % attempts were hopeless after 7 h). LibreLane can need a lower utilisation than OpenLane 2 (1.1). |
 
 **5.2 Accept a run only when all of these hold:**
 - the detailed router's DRC count is 0;
@@ -572,12 +572,14 @@ hand ran 2.8 days before anyone noticed.
   lines from synthesis.
 - **A setup failure is not a routing failure either.** A lower utilisation rarely repairs a path that is too long
   at ss: a core with clean routing and hold met at all 9 corners failed setup by 4.2 ns at ss, and the next
-  attempt at 20 % could not help (the cause was in the RTL, section 3). `harden_ladder.sh` still steps down on a
-  setup failure; read the verdict and stop it. A period the design cannot reach also costs time before routing: the
+  attempt at 20 % could not help (the cause was in the RTL, section 3). Since 2026-12-30 (owner's decision)
+  `harden_ladder.sh` stops when setup is the only failure of an attempt, and its verdict names the worst corner
+  and slack (`SETUP_STEP_DOWN=1` gives the earlier stepping down). Setup together with another failure still steps
+  down, and so does a setup failure that only an own sign-off reports. A period the design cannot reach also costs time before routing: the
   setup repair after CTS moved the worst slack from −9.8 to −4.0 ns in 300 iterations and 25 minutes, and no
   watchdog covers that step. Find the reachable period from the first run's ss slack before you tighten the clock.
-- **A cancelled ladder leaves no `ladder.json`**: the file is written when the loop ends. Until then the attempts
-  are in `<work dir>/ladder_attempts.tsv`.
+- **A cancelled ladder keeps its record** since 2026-12-30: `ladder.json` is rewritten after every attempt (older
+  copies of the tool write it only when the loop ends). Do not take the file's existence as the end of the ladder.
 - **The repairs after global routing scale well without congestion.** On a 260 000-cell core at 20 % (4 threads),
   `RUN_POST_GRT_DESIGN_REPAIR` took 10 min (1 428 cells resized), `RUN_POST_GRT_RESIZER_TIMING` 15 min (1 396 hold
   buffers) and detailed routing 44 min, of 117 min in all. Reported from the same design family at 30–50 %, with the
@@ -639,7 +641,7 @@ netlist as `\u_rom.u_col_0/_307_`, `\g_ws[9].u_icg` or `\u_demux/_000_`.
 timing liberty in the `MACROS` section, GDS present. `tools/macro_config.py` sizes a roughly square die from the
 synthesised standard-cell area, keeps 20 µm from core to die edge, and uses a PDN pitch of 80 and spacing of 15
 (LibreLane names `PDN_*`; the OpenLane 2 names `FP_PDN_*` are deprecated aliases),
-`RT_MAX_LAYER: met5` and cell padding 2; `ERROR_ON_PDN_VIOLATIONS: false` there is safe only because
+`RT_MAX_LAYER: met5` and cell padding 0 (`--padding`; 2 until 2026-12-30); `ERROR_ON_PDN_VIOLATIONS: false` there is safe only because
 `check_metrics.py` gates on the grid instead.
 - **The macro's pins are all on one edge.** The 83 signal pins of `sram22_2048x32m8w8` sit on its bottom edge (the
   674 µm side). In `macro_config.py`'s column (orientation N) they face the 20 µm halo below the macro, not the
@@ -647,13 +649,18 @@ synthesised standard-cell area, keeps 20 µm from core to die edge, and uses a P
   column 4 mm tall and used two rows facing a standard-cell strip instead (top row N, bottom row FS). On the
   validation's SRAM22 probe (one macro, 2026-11-25), the macro on top with its pins facing the cells below cut the
   dynamic power by 9.3 % (total −0.4 %, all checks met); that tool's minimum strip height of 150 µm made the die
-  25 % larger. Not a rule yet.
+  18 % larger (760 × 1040 against 770 × 870 µm; an earlier version of these notes said 25 %). Since 2026-12-30
+  this floorplan is an option of `macro_config.py` (`--floorplan top`, `--min-strip`; owner's decision), and the
+  column stays the default. With padding 0 the probe gave −7.3 % dynamic power against the column (0.0916 against
+  0.0988 µW; total 2.435 against 2.442 µW), all checks met. Several macros form one row; that was checked by
+  geometry only, not hardened.
 - **The cell padding of 2 is inherited, with no recorded reason.** On a 13 000-cell design with one macro and a
   flip-flop line buffer, the macro-on-top floorplan failed legalisation with padding 2 (`DPL-0036` in the repair
   after global placement, 36 line-buffer instances) and passed with 0; `macro_config.py`'s column passed at 30 %
   with both (2026-11-25). On the SRAM22 probe, padding 0 gave −0.1 % power, 2 % fewer cells and 9 hold buffers
-  instead of 11. With another floorplan, use padding 0 (`GPL_CELL_PADDING`, `DPL_CELL_PADDING`), as for designs
-  without macros, and state it.
+  instead of 11. **Padding 0 is the tool's default since 2026-12-30** (owner's decision), as for designs without
+  macros; `--padding 2` gives the earlier setting. Numbers of SRAM22 designs hardened before that date used 2:
+  state the padding with them.
 
 **5.6 LibreLane (like OpenLane 2) checks every file named in the configuration at load time**, including the macro GDS,
 even when the flow stops before streamout. A git-ignored GDS makes a fresh checkout unusable.
@@ -777,7 +784,9 @@ macro has a liberty per corner (9.1). `signoff_sta.tcl` checks one corner (one l
   **A register without a clock passes every slack check**, because it has no timed path: one clocked by a data
   signal, a ripple counter, or a clock made in logic without `create_generated_clock`. Only OpenSTA's check shows it
   (`report_checks -unconstrained`, or the "unclocked register/latch pins" count of `check_setup -verbose`, which
-  LibreLane's STA logs print). Require that count to be 0, or constrain those clocks.
+  LibreLane's STA logs print). Require that count to be 0, or constrain those clocks. Since 2026-12-30
+  `check_metrics.py` and `harden_ladder.sh` reject a run with such pins at any corner (owner's decision;
+  `--allow-unclocked` and `ALLOW_UNCLOCKED=1` for a design that intends them), and the ladder stops on them.
   **If a macro comes with its own SPEF** (a block hardened first, `MACROS` with `spef` entries), read the
   `report_parasitic_annotation` lines in the `STAPostPNR` logs: LibreLane reads the top level's SPEF and then each
   macro's with `read_spef -corner ... -path`, and in LibreLane 3.1's pre-releases (OpenSTA 3.1) the second read drops
@@ -1453,3 +1462,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.30 | 2026-12-23 | corrections and one replay: the corrected watchdog rule stops none of 55 stored runs that converged, and what a plateau rule may not do (5.3); the skipped count is shown by a replay of the log; the awk errors were not separated from the Magic and Netgen versions (12.1); one job with 13 failed synthesis runs (1) |
 | 6.31 | 2026-12-24 | owner's decisions: a watchdog rule for stalled routing in `harden_ladder.sh`, replayed on 307 stored logs (5.3); a frequency met only at the typical corner may be reported when stated with the corner and the failing slack (6.2, 8.8). Tapeout set: the precheck runs with KLayout 0.29.12, and the `cf` and `ipm` commands are installed, with their traps (12.1). From the inbox, checked: one clock gate per register on a small core (routing, hold by construction, a falling-edge register file; 3); the SRAM22 view leaves met2 open to the router (9.1); LibreLane 2.4.6 checks timing at tt only, and other differences (12.1); a layout streamed out by Magic fails the precheck's OpenRAM check, SRAM22 in a wrapper passes 12 of 14 checks, Magic on the SRAM22 layout (12.2) |
 | 6.32 | 2026-12-30 | from the inbox, checked: CTS delays the free clock of a gated design with `clkbuf_16` chains, and `CTS_DELAY_BUFFER_DERATE_PCT` does not remove them (3); the shell's `timeout` counts frozen time (0). Tapeout set: LibreLane 2.4.6 applies no timing derate (integer division in `base.sdc`), `npc.2` between `a21boi_2` and `conb_1`, Magic's rule check does not read macros given as `EXTRA_LEFS` (12.1); with KLayout's stream-out a wrapper with SRAM22 passes 13 of 14 precheck checks, the met2 obstruction works, CVC's HI-Z list with an abstracted memory (12.2) |
+| 6.33 | 2026-12-30 | owner's decisions, in the tools: `harden_ladder.sh` stops on a setup-only failure and on unclocked pins and writes `ladder.json` after every attempt (5.3); `check_metrics.py` and the ladder reject unclocked register or latch pins (6.2); `macro_config.py` uses cell padding 0 and has the macro-on-top floorplan as an option; the earlier 25 % die growth was 18 % (5.5) |

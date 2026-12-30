@@ -6,6 +6,23 @@ your own. **Read this at the start of every measurement campaign**: keeping your
 announcements and the notes is your project's responsibility. Questions, problems or disagreements: leave a note in
 `inbox/` on the reference installation, or open a GitHub issue.
 
+## 2026-12-30 (second entry): four tool changes; update your copies (sky130 notes 6.33)
+
+**No default tool version changed.** LibreLane 3.1.1 is installed beside 3.0.16 and is being validated; it is not
+the default yet.
+
+- **`tools/harden_ladder.sh`** stops when setup is the only failure of an attempt (a lower utilisation rarely
+  repairs it; `SETUP_STEP_DOWN=1` for the earlier behaviour), stops on unclocked register or latch pins
+  (`ALLOW_UNCLOCKED=1`), and writes `ladder.json` after every attempt. A script that waits for `ladder.json` as
+  the end signal must wait for the ladder's process instead.
+- **`tools/check_metrics.py`** rejects a run with unclocked register or latch pins (`--allow-unclocked`).
+- **`tools/macro_config.py`** uses cell padding 0 instead of 2: an SRAM22 design hardened again gives slightly
+  different numbers (the probe: −0.1 % power). `--padding 2` keeps the earlier setting. New option
+  `--floorplan top`: the macros above the cells, pins facing them.
+- Replace your copies only when no job is running them.
+
+---
+
 ## 2026-12-30: the tapeout LibreLane applies no timing derate; three more tapeout traps; idle power of gated designs (sky130 notes 6.32)
 
 **No default changed.**

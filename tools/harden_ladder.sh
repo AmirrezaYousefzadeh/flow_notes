@@ -6,11 +6,15 @@
 # Usage: harden_ladder.sh <config.yaml|json> <work dir> "<utilisations, dense to sparse, e.g. 50 40 30 20>"
 # Result: <work dir>/runs/accepted -> the accepted run (absent if none passed), <work dir>/ladder.json (all attempts),
 #         <work dir>/logs/librelane_u<U>.log per attempt. Exit status 0 if a run was accepted, 1 otherwise.
+#         ladder.json is rewritten after every attempt, so a cancelled ladder keeps the attempts it finished.
 # Acceptance (from the run's final/metrics.json): route__drc_errors 0, timing__setup__ws >= 0 and timing__hold__ws >= 0
 # (LibreLane's worst over all its STA corners, setup included: stricter than its own checkers, which check setup at
 # the typical corners only and do not run with --to OpenROAD.STAPostPNR), design__power_grid_violation__count 0, and a
 # STAPostPNR step in the run (without it, RUN_MCSTA: false or an earlier LAST_STEP, the slacks are pre-placement
-# values; LibreLane issue #1040). If SIGNOFF_CMD is set, it is
+# values; LibreLane issue #1040), with no unclocked register/latch pin at any of its corners (OpenSTA's check_setup
+# count in <step>/<corner>/checks.rpt, as in check_metrics.py: a register without a clock passes every slack check,
+# sky130 notes 6.2; ALLOW_UNCLOCKED=1 accepts them for a design that intends them; a run without those reports is not
+# checked for them, with a note on stderr). If SIGNOFF_CMD is set, it is
 # run as `$SIGNOFF_CMD <run dir>` after those checks and must exit 0 as well (your own sign-off, notes 6.2); exit
 # status 3 tells the ladder that hold alone failed (the hold retry below).
 # A crashed attempt (a signal such as "Signal 11 received", "Segmentation fault", "Illegal instruction", "stack
@@ -25,7 +29,12 @@
 # HOLD_MARGIN_MAX; a sparser utilisation does not fix hold (sky130 notes 5.1). Hold still failing at the limit stops
 # the ladder. A retry whose hold repair after CTS finds nothing at the raised margin (`RSZ-0033 No hold violations
 # found`) would repeat the previous layout: the ladder stops it as soon as the repair logs that and goes on to the
-# next margin (sky130 notes 5.3). Any other failure tries the next utilisation.
+# next margin (sky130 notes 5.3).
+# An attempt that fails on setup alone (routing clean, hold met, every other check passed) stops the ladder too: a
+# lower utilisation rarely repairs a path that is too long (sky130 notes 5.3); the verdict names the worst corner and
+# its slack. SETUP_STEP_DOWN=1 tries the next utilisation instead. Any other failure, setup together with something
+# else included, tries the next utilisation. Unclocked register or latch pins stop the ladder as well: no
+# utilisation gives a register its clock.
 # Existing runs with the ladder's tags (runs/u<U>, runs/u<U>_hold* beside the configuration) are never overwritten
 # unless OVERWRITE=1.
 # Environment (defaults in brackets):
@@ -34,6 +43,8 @@
 #   LAST_STEP [OpenROAD.STAPostPNR]   EXTRA_OVERRIDES: more "KEY=VALUE" overrides, space separated (JSON values)
 #   HOLD_MARGIN_STEP [0.1], HOLD_MARGIN_MAX [0.5]: the hold retries above, in ns (the first attempt at each utilisation
 #   uses the configuration's margin, LibreLane's default 0.1 if it sets none)
+#   SETUP_STEP_DOWN [0]: 1 steps down after a setup-only failure instead of stopping (the behaviour before 2026-12-30)
+#   ALLOW_UNCLOCKED [0]: 1 accepts unclocked register/latch pins (their count still goes to stderr)
 #   PRE_CTS_TCL: an OpenROAD script run on the placed database before CTS (ODB=<file>, rewritten in place); the attempt
 #   then runs in two LibreLane calls on the same run directory (--to OpenROAD.DetailedPlacement, --from OpenROAD.CTS).
 #   tools/firm_clock_gates.tcl is the workaround for the lost clock-gate inputs above.
@@ -117,13 +128,14 @@ watchdog() {       # <run dir> [hold retry]: stop the active attempt when detail
 
 check() {          # <run dir>: prints "pass" or the reason for rejecting the run
   python3 - "$1/final/metrics.json" "$1" <<'PY'
-import glob, json, os, sys
+import glob, json, os, re, sys
 try:
     m = json.load(open(sys.argv[1]))
 except (OSError, ValueError):
     print("no final metrics (the flow stopped before sign-off)"); sys.exit()
 problems = []
-if not glob.glob(os.path.join(sys.argv[2], "*-openroad-stapostpnr*")):
+steps = glob.glob(os.path.join(sys.argv[2], "*-openroad-stapostpnr*"))
+if not steps:
     problems.append("no STAPostPNR step (RUN_MCSTA off or LAST_STEP earlier): slacks are pre-placement values")
 def get(key):
     if key not in m:
@@ -131,11 +143,52 @@ def get(key):
     return m.get(key)
 drc, setup, hold, pdn = (get(k) for k in ("route__drc_errors", "timing__setup__ws", "timing__hold__ws",
                                           "design__power_grid_violation__count"))
+corners = {k.split(":", 1)[1]: v for k, v in m.items() if k.startswith("timing__setup__ws__corner:") and v is not None}
 if drc: problems.append(f"{drc} routing DRC errors")
-if setup is not None and setup < 0: problems.append(f"setup slack {setup:.3f} ns")
+if setup is not None and setup < 0:     # with the worst corner, which the setup-only stop names
+    problems.append(f"setup slack {setup:.3f} ns" + (f" at {min(corners, key=corners.get)}" if corners else ""))
 if hold is not None and hold < 0: problems.append(f"hold slack {hold:.3f} ns")
 if pdn: problems.append(f"{pdn} power-grid violations")
+# registers and latches without a clock, as in check_metrics.py: OpenSTA's check_setup count at every corner of the
+# last STAPostPNR step (no line: none; no check_setup section: not known)
+counts = []
+if steps:
+    last = max(steps, key=lambda p: int(re.match(r"\d*", os.path.basename(p)).group() or -1))
+    for rpt in glob.glob(os.path.join(last, "*", "checks.rpt")):
+        text = open(rpt, errors="replace").read()
+        if re.search(r"^check_setup", text, re.M):
+            counts.append(sum(int(n) for n in re.findall(r"There (?:is|are) (\d+) unclocked register/latch pin", text)))
+    if not counts:
+        print(f"unclocked register/latch pins not checked: no check_setup report in {last}", file=sys.stderr)
+if max(counts, default=0) and os.environ.get("ALLOW_UNCLOCKED") == "1":
+    print(f"{max(counts)} unclocked register/latch pins, allowed (ALLOW_UNCLOCKED=1)", file=sys.stderr)
+elif max(counts, default=0):
+    problems.append(f"{max(counts)} unclocked register/latch pins ({sum(map(bool, counts))} of {len(counts)} corners): "
+                    "their paths are not timed (ALLOW_UNCLOCKED=1 if intended)")
 print("; ".join(problems) if problems else "pass")
+PY
+}
+
+write_ladder() {   # ladder.json from the attempts so far (after every attempt, so that a cancelled ladder keeps them)
+  python3 - "$ATTEMPTS" "$WORK/ladder.json" "$CFG" "$PDK_ROOT" "$LIBRELANE" "${ACCEPTED:-}" <<'PY'
+import json, os, subprocess, sys
+attempts_file, out, cfg, pdk_root, librelane, accepted = sys.argv[1:]
+attempts = [dict(zip(("utilisation_pct", "density_pct", "tag", "hold_margin_ns", "minutes", "verdict"),
+                     line.rstrip("\n").split("\t"))) for line in open(attempts_file) if line.strip()]
+for a in attempts:
+    for k in ("utilisation_pct", "density_pct", "minutes"):
+        a[k] = int(a[k])
+    a["hold_margin_ns"] = float(a["hold_margin_ns"]) if a["hold_margin_ns"] else None
+sources = os.path.join(pdk_root, os.environ.get("PDK", "sky130A"), "SOURCES")
+acc = [a for a in attempts if a["verdict"] == "pass"]
+summary = {"config": cfg, "accepted_utilisation_pct": int(accepted) if accepted else None,
+           "accepted_hold_margin_ns": acc[0]["hold_margin_ns"] if acc else None,
+           "accepted_tag": acc[0]["tag"] if acc else None, "attempts": attempts,
+           "librelane": os.path.realpath(librelane),
+           "pdk": open(sources).read().strip() if os.path.exists(sources) else os.path.realpath(pdk_root),
+           "pythonhashseed": os.environ.get("PYTHONHASHSEED")}
+json.dump(summary, open(out + ".tmp", "w"), indent=1)
+os.replace(out + ".tmp", out)          # never half a file, even when the ladder is killed while writing
 PY
 }
 
@@ -147,7 +200,7 @@ if [[ "${OVERWRITE:-0}" != 1 ]]; then
   done
 fi
 ATTEMPTS="$WORK/ladder_attempts.tsv"; : > "$ATTEMPTS"
-CRASHED=""; HOLDSTOP=""
+CRASHED=""; HOLDSTOP=""; SETUPSTOP=""; UNCLOCKEDSTOP=""
 rm -f "$WORK/runs/accepted"
 ACCEPTED=""
 for U in $UTILS; do
@@ -196,6 +249,13 @@ for U in $UTILS; do
         PINS=$(grep -ahoE "instance '[^']+' are not connected" "$RUN/error.log" "$LOG" 2> /dev/null | sort -u | tr '\n' ' ' || true)
         VERDICT="disconnected pins after routing ($PINS): a tool bug, not a routability result (sky130 notes 9.2), ladder stopped"
         CRASHED=$U
+      elif [[ "$VERDICT" == *"unclocked register/latch pins"* ]]; then
+        # no utilisation gives a register its clock: constrain the clock or fix the design
+        VERDICT="$VERDICT, ladder stopped"; UNCLOCKEDSTOP=$U
+      elif [[ "$VERDICT" == "setup slack -"* && "$VERDICT" != *";"* && "${SETUP_STEP_DOWN:-0}" != 1 ]]; then
+        # setup alone failed: a sparser layout rarely shortens a path that is too long (sky130 notes 5.3)
+        VERDICT="$VERDICT, nothing else failed: a lower utilisation rarely repairs a path that is too long,"
+        VERDICT+=" fix the design or the clock period (sky130 notes 5.3), ladder stopped"; SETUPSTOP=$U
       fi
       if [[ "$VERDICT" == pass && -n "${SIGNOFF_CMD:-}" ]]; then
         SO=0; $SIGNOFF_CMD "$RUN" > "$WORK/logs/signoff_$TAG.log" 2>&1 || SO=$?
@@ -206,12 +266,14 @@ for U in $UTILS; do
     MIN=$(( ($(date +%s) - T0) / 60 ))
     USED=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("PL_RESIZER_HOLD_SLACK_MARGIN", ""))' \
              "$RUN/resolved.json" 2> /dev/null || true)
+    VERDICT=${VERDICT//[$'\t\n']/ }           # one line of the attempts file, whatever a grep above returned
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$U" "$DENS" "$TAG" "$USED" "$MIN" "$VERDICT" >> "$ATTEMPTS"
     echo "   $VERDICT  ($MIN min)"
     if [[ "$VERDICT" == pass ]]; then
-      mkdir -p "$WORK/runs"; ln -sfn "$RUN" "$WORK/runs/accepted"; ACCEPTED=$U; break 2
+      mkdir -p "$WORK/runs"; ln -sfn "$RUN" "$WORK/runs/accepted"; ACCEPTED=$U
     fi
-    [[ -n "$CRASHED" ]] && break 2
+    write_ladder || echo "   ladder.json not written (error above); the ladder goes on"
+    [[ -n "$ACCEPTED$CRASHED$SETUPSTOP$UNCLOCKEDSTOP" ]] && break 2
     # hold alone failed: the same utilisation again with a larger hold margin after CTS
     if [[ ( "$VERDICT" == "hold slack -"* && "$VERDICT" != *";"* ) || "$VERDICT" == "own sign-off: hold failed"* \
           || "$VERDICT" == "hold repair found nothing"* ]] && [[ -n "$USED" ]]; then
@@ -224,27 +286,11 @@ for U in $UTILS; do
   done
 done
 
-python3 - "$ATTEMPTS" "$WORK/ladder.json" "$CFG" "$PDK_ROOT" "$LIBRELANE" "${ACCEPTED:-}" <<'PY'
-import json, os, subprocess, sys
-attempts_file, out, cfg, pdk_root, librelane, accepted = sys.argv[1:]
-attempts = [dict(zip(("utilisation_pct", "density_pct", "tag", "hold_margin_ns", "minutes", "verdict"),
-                     line.rstrip("\n").split("\t"))) for line in open(attempts_file) if line.strip()]
-for a in attempts:
-    for k in ("utilisation_pct", "density_pct", "minutes"):
-        a[k] = int(a[k])
-    a["hold_margin_ns"] = float(a["hold_margin_ns"]) if a["hold_margin_ns"] else None
-sources = os.path.join(pdk_root, os.environ.get("PDK", "sky130A"), "SOURCES")
-acc = [a for a in attempts if a["verdict"] == "pass"]
-summary = {"config": cfg, "accepted_utilisation_pct": int(accepted) if accepted else None,
-           "accepted_hold_margin_ns": acc[0]["hold_margin_ns"] if acc else None,
-           "accepted_tag": acc[0]["tag"] if acc else None, "attempts": attempts,
-           "librelane": os.path.realpath(librelane),
-           "pdk": open(sources).read().strip() if os.path.exists(sources) else os.path.realpath(pdk_root),
-           "pythonhashseed": os.environ.get("PYTHONHASHSEED")}
-json.dump(summary, open(out, "w"), indent=1)
-PY
+write_ladder
 rm -f "$ATTEMPTS"
 [[ -n "$ACCEPTED" ]] && { echo "accepted at $ACCEPTED %: $WORK/runs/accepted"; exit 0; }
 [[ -n "$CRASHED" ]] && { echo "stopped at $CRASHED % by a crash or a tool bug (see $WORK/logs/librelane_u$CRASHED.log); see $WORK/ladder.json"; exit 1; }
 [[ -n "$HOLDSTOP" ]] && { echo "stopped at $HOLDSTOP %: hold fails up to the margin limit; see $WORK/ladder.json"; exit 1; }
+[[ -n "$UNCLOCKEDSTOP" ]] && { echo "stopped at $UNCLOCKEDSTOP %: unclocked register or latch pins (ALLOW_UNCLOCKED=1 accepts them); see $WORK/ladder.json"; exit 1; }
+[[ -n "$SETUPSTOP" ]] && { echo "stopped at $SETUPSTOP %: setup fails alone (SETUP_STEP_DOWN=1 steps down); see $WORK/ladder.json"; exit 1; }
 echo "no utilisation passed; see $WORK/ladder.json"; exit 1
