@@ -454,6 +454,10 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     correction the power moved from 2.4417 to 2.4323 µW (−0.4 %). This is one design of 600 cells with one macro
     and one clock gate. The latch core and the adder-tree core were in the queue when this was written; do not
     take the switch as a rule yet.
+  - **A smaller root buffer shrinks them too, without a changed script** (`CTS_ROOT_BUFFER`, 5.1): CTS takes the
+    root buffer for its delay buffers. In the trial of 2026-11-22 on the adder-tree core, 3 `clkbuf_16` delay
+    buffers at 0.081 µW became 13 `clkbuf_4` at 0.033 µW, and the buffers of the tree fell from 0.148 to
+    0.063 µW: 0.543 to 0.411 µW before the correction (−24 %), where the corrected power fell by 6.7 %.
 - **CTS also hangs dummy loads on the clock tree, and their number varies between layouts.** They are cells whose
   output drives nothing, added only to balance the tree: instances `clkloadN` (`clkbuf_4`, `clkbuf_8`,
   `bufinv_16`, a few inverters).
