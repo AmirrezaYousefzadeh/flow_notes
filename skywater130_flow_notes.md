@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.37, last updated 2026-12-30.** The full history is in "Version history" at the end.
+**Version 6.38, last updated 2026-12-30.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -439,18 +439,25 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     paths, which switch only when data change.
   - If the idle power of a gated design matters, read the per-instance power of the `delaybuf_*` cells.
   - **How much it is on the reference set.** `tools/flow_added_power.py` sorts OpenSTA's per-instance power by
-    what made each cell. On the stored layouts of 2026-11-22, in the power before the root-clock correction (8):
-    22 delay buffers draw 9.99 of 22.37 µW on the latch core (45 %), 4 draw 3.95 of 12.75 µW on the SRAM22 probe
-    (31 %), 3 draw 0.081 of 0.543 µW on the adder-tree core (15 %). The clock buffers of the tree itself draw
-    38 %, 46 % and 27 %.
-  - **The root-clock correction hides them.** It removes the free clock's network outside the active window, and
-    the delay buffers sit on that network. A corrected number therefore hardly shows them. A chip whose clock
-    runs all the time pays for them in full.
+    what made each cell and, with the netlist, by where the cell sits on the clock network. On the stored
+    layouts of 2026-11-22, in the power before the root-clock correction (8): 22 delay buffers draw 9.99 of
+    22.37 µW on the latch core (45 %), 4 draw 3.95 of 12.75 µW on the SRAM22 probe (31 %), 3 draw 0.081 of
+    0.543 µW on the adder-tree core (15 %). All but 0.005 µW of that is on the root clock, in front of the first
+    clock gate (10 of the latch core's 22 delay buffers are there). The tree's own buffers draw 38 %, 46 % and
+    27 %, also almost all on the root. On the latch core, two repeaters that the repair after CTS put on the
+    root clock net draw another 10 % (2.27 µW; their instances are called `wire*`, so a table sorted by name
+    misses them), and one dummy load on the root 1 %. The whole clock network is 95 %, 78 % and 46 % of the
+    power.
+  - **The root-clock correction hides them.** It removes the root clock's network outside the active window, and
+    the delay buffers sit on that network. After the correction they are 2.7 %, 0.2 % and 1.6 % of the measured
+    power (0.016 of 0.605, 0.006 of 2.44 and 0.006 of 0.374 µW), and the whole clock network 28 %, 1.4 % and
+    22 %, mostly behind the gates. A chip whose clock runs all the time pays for the root in full.
   - **`-no_insertion_delay` removed them on the SRAM22 probe** (2026-12-30; the switch was passed through a
     private copy of `cts.tcl`, because LibreLane has no variable for it; the copy without the switch gave a
     byte-identical layout). No delay buffer, 8 clock buffers instead of 14, and 6.53 instead of 11.75 µW before
     the correction (−44 %). Hold was +0.127 against +0.117 ns at the worst of 9 corners, with 10 hold buffers
-    against 9, and every check was met. With `-dont_use_dummy_load` as well: 6.27 µW (−47 %). After the
+    against 9, and every check was met. Without the delay buffers CTS hung one large dummy load on the root
+    (0.21 µW); with `-dont_use_dummy_load` as well it is gone: 6.27 µW (−47 %). After the
     correction the power moved from 2.4417 to 2.4323 µW (−0.4 %). This is one design of 600 cells with one macro
     and one clock gate. The latch core and the adder-tree core were in the queue when this was written; do not
     take the switch as a rule yet.
@@ -472,7 +479,8 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     pass it (3.1.1 neither). On the SRAM22 probe (one dummy load) it changed nothing measurable; see the
     delay-buffer item above for the two switches together.
   - On the stored reference layouts the dummy loads are 1.0 % of the power before the root-clock correction:
-    123 cells on the latch core, 440 on the adder-tree core (45 of them `bufinv_16`).
+    123 cells on the latch core (0.224 µW, 0.213 of it in one cell on the root clock) and 440 on the adder-tree
+    core (0.0055 µW, all behind clock gates; 45 of them are `bufinv_16`).
   - A script that finds the clock tree by instance name (`clkbuf`, `delaybuf`) misses these cells: one such table
     was 25 to 49 µW short. Sort by cell type and by the clock net at pin `A`.
   - LibreLane 2.4.6 builds another tree (12.1): the same designs had 151 to 218 dummy loads and no delay buffers
@@ -1551,3 +1559,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.35 | 2026-12-30 | LibreLane 3.1.1 is installed as a trial and 3.0.16 stays the default (owner's decision): what is fixed, still present, worse and new in it, the settings that keep a measurement comparable, and the probe's numbers (1.2); `GRT_ANTENNA_REPAIR_ITERS: 0` (5.1); the watchdog also reads the console log (5.3) |
 | 6.36 | 2026-12-30 | from the inbox, checked: CTS dummy loads (`clkloadN`) draw 2 to 4 % of a core's power and vary between layouts; `-dont_use_dummy_load` is not passed by LibreLane (3); how to measure the power of a layout made with the tapeout set (12.1) |
 | 6.37 | 2026-12-30 | new `tools/flow_added_power.py`: the power of the cells the flow added, by kind. On the stored reference layouts the CTS delay buffers are 15 to 45 % of the power before the root-clock correction, which hides them; `-no_insertion_delay` removed them on the SRAM22 probe (−44 %), larger designs are in the queue (3) |
+| 6.38 | 2026-12-30 | `tools/flow_added_power.py` follows the clock by connectivity (`--netlist`, `--clock`) and splits it into root and gated; its total equals OpenSTA's clock group on seven stored runs. Corrected figures for the reference layouts: the delay buffers are nearly all on the root clock, two clock repeaters named `wire*` draw 10 % on the latch core, and what remains after the root-clock correction (3) |
