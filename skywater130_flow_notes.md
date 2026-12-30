@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.36, last updated 2026-12-30.** The full history is in "Version history" at the end.
+**Version 6.37, last updated 2026-12-30.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -438,6 +438,22 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     behind the gate after 1.59 ns, and the hold repair bridged the difference with delay cells in the data
     paths, which switch only when data change.
   - If the idle power of a gated design matters, read the per-instance power of the `delaybuf_*` cells.
+  - **How much it is on the reference set.** `tools/flow_added_power.py` sorts OpenSTA's per-instance power by
+    what made each cell. On the stored layouts of 2026-11-22, in the power before the root-clock correction (8):
+    22 delay buffers draw 9.99 of 22.37 µW on the latch core (45 %), 4 draw 3.95 of 12.75 µW on the SRAM22 probe
+    (31 %), 3 draw 0.081 of 0.543 µW on the adder-tree core (15 %). The clock buffers of the tree itself draw
+    38 %, 46 % and 27 %.
+  - **The root-clock correction hides them.** It removes the free clock's network outside the active window, and
+    the delay buffers sit on that network. A corrected number therefore hardly shows them. A chip whose clock
+    runs all the time pays for them in full.
+  - **`-no_insertion_delay` removed them on the SRAM22 probe** (2026-12-30; the switch was passed through a
+    private copy of `cts.tcl`, because LibreLane has no variable for it; the copy without the switch gave a
+    byte-identical layout). No delay buffer, 8 clock buffers instead of 14, and 6.53 instead of 11.75 µW before
+    the correction (−44 %). Hold was +0.127 against +0.117 ns at the worst of 9 corners, with 10 hold buffers
+    against 9, and every check was met. With `-dont_use_dummy_load` as well: 6.27 µW (−47 %). After the
+    correction the power moved from 2.4417 to 2.4323 µW (−0.4 %). This is one design of 600 cells with one macro
+    and one clock gate. The latch core and the adder-tree core were in the queue when this was written; do not
+    take the switch as a rule yet.
 - **CTS also hangs dummy loads on the clock tree, and their number varies between layouts.** They are cells whose
   output drives nothing, added only to balance the tree: instances `clkloadN` (`clkbuf_4`, `clkbuf_8`,
   `bufinv_16`, a few inverters).
@@ -449,7 +465,10 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     same (241 µW). That is 1.9 of the 4.5 pJ per cycle by which the two layouts differ: one named source of the
     layout-to-layout spread of section 11.
   - `clock_tree_synthesis -dont_use_dummy_load` exists in the OpenROAD of LibreLane 3.0.16, and `cts.tcl` does not
-    pass it (3.1.1 neither). Its effect on power and skew was not measured here.
+    pass it (3.1.1 neither). On the SRAM22 probe (one dummy load) it changed nothing measurable; see the
+    delay-buffer item above for the two switches together.
+  - On the stored reference layouts the dummy loads are 1.0 % of the power before the root-clock correction:
+    123 cells on the latch core, 440 on the adder-tree core (45 of them `bufinv_16`).
   - A script that finds the clock tree by instance name (`clkbuf`, `delaybuf`) misses these cells: one such table
     was 25 to 49 µW short. Sort by cell type and by the clock net at pin `A`.
   - LibreLane 2.4.6 builds another tree (12.1): the same designs had 151 to 218 dummy loads and no delay buffers
@@ -1527,3 +1546,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.34 | 2026-12-30 | corrections: `CTS_DELAY_BUFFER_DERATE_PCT` has no effect because OpenROAD's CTS never reads the value, not because of an integer division (3); the OpenSTA commit of LibreLane 3.1 is `e983e15` |
 | 6.35 | 2026-12-30 | LibreLane 3.1.1 is installed as a trial and 3.0.16 stays the default (owner's decision): what is fixed, still present, worse and new in it, the settings that keep a measurement comparable, and the probe's numbers (1.2); `GRT_ANTENNA_REPAIR_ITERS: 0` (5.1); the watchdog also reads the console log (5.3) |
 | 6.36 | 2026-12-30 | from the inbox, checked: CTS dummy loads (`clkloadN`) draw 2 to 4 % of a core's power and vary between layouts; `-dont_use_dummy_load` is not passed by LibreLane (3); how to measure the power of a layout made with the tapeout set (12.1) |
+| 6.37 | 2026-12-30 | new `tools/flow_added_power.py`: the power of the cells the flow added, by kind. On the stored reference layouts the CTS delay buffers are 15 to 45 % of the power before the root-clock correction, which hides them; `-no_insertion_delay` removed them on the SRAM22 probe (−44 %), larger designs are in the queue (3) |

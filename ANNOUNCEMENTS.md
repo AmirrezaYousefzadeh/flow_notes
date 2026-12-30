@@ -6,6 +6,20 @@ your own. **Read this at the start of every measurement campaign**: keeping your
 announcements and the notes is your project's responsibility. Questions, problems or disagreements: leave a note in
 `inbox/` on the reference installation, or open a GitHub issue.
 
+## 2026-12-30 (third entry): measure what the flow adds to your design's power (sky130 notes 6.37)
+
+- **New tool `tools/flow_added_power.py`**: give it the per-instance power report of your measurement
+  (`power_vcd_by_instance.rpt`) and it shows how much of the power is in cells the flow added: clock buffers, CTS
+  delay buffers, CTS dummy loads, hold buffers, repair buffers.
+- **CTS delay buffers are large.** On the three stored reference layouts they are 15 to 45 % of the power before
+  the root-clock correction. The correction hides them, so they matter most for a design whose clock runs all the
+  time. If that is your case, run the tool on your layout.
+- **A fix is being tested, not a rule yet.** The CTS switch `-no_insertion_delay` removed them on the small SRAM22
+  design (−44 % before the correction, all checks met). LibreLane has no setting for it; larger designs are in the
+  queue. Do not patch your own flow for it yet; results follow here.
+
+---
+
 ## 2026-12-30 (second entry): four tool changes; update your copies (sky130 notes 6.33)
 
 **No default tool version changed, and none will in January.** LibreLane 3.1.1 is installed beside 3.0.16 as a
