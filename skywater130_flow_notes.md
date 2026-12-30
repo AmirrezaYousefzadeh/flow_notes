@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.35, last updated 2026-12-30.** The full history is in "Version history" at the end.
+**Version 6.36, last updated 2026-12-30.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -438,6 +438,23 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     behind the gate after 1.59 ns, and the hold repair bridged the difference with delay cells in the data
     paths, which switch only when data change.
   - If the idle power of a gated design matters, read the per-instance power of the `delaybuf_*` cells.
+- **CTS also hangs dummy loads on the clock tree, and their number varies between layouts.** They are cells whose
+  output drives nothing, added only to balance the tree: instances `clkloadN` (`clkbuf_4`, `clkbuf_8`,
+  `bufinv_16`, a few inverters).
+  - Measured (2026-12-30, LibreLane 3.0.16, settings of 5.1, 10 MHz) on four layouts of one 32-bit RISC-V core
+    behind a clock gate: 47 to 115 dummy loads drawing 25.6 to 48.7 µW, which is 2 to 4 % of the core's power
+    and 9 to 15 % of the clock tree's.
+  - Two layouts that differ only in a multiplier option, with the same number of flip-flops, had 48 and 51 dummy
+    loads drawing 25.6 and 44.9 µW (one against nine `bufinv_16`), while the buffers of the tree itself drew the
+    same (241 µW). That is 1.9 of the 4.5 pJ per cycle by which the two layouts differ: one named source of the
+    layout-to-layout spread of section 11.
+  - `clock_tree_synthesis -dont_use_dummy_load` exists in the OpenROAD of LibreLane 3.0.16, and `cts.tcl` does not
+    pass it (3.1.1 neither). Its effect on power and skew was not measured here.
+  - A script that finds the clock tree by instance name (`clkbuf`, `delaybuf`) misses these cells: one such table
+    was 25 to 49 µW short. Sort by cell type and by the clock net at pin `A`.
+  - LibreLane 2.4.6 builds another tree (12.1): the same designs had 151 to 218 dummy loads and no delay buffers
+    there, against 48 to 115 and 9 to 14 here (with different settings, so not a comparison of the tools). The
+    clock tree of a layout from the tapeout set is not the one a measurement-set layout shows.
 - **Mind the names that hierarchy creates.** `(* keep_hierarchy *)` modules and generate blocks become escaped names
   with dots and slashes in the routed netlist. That is allowed, but then you must use the renaming of section 5.4.
 - **No unintended latches.** Check that the latch and flip-flop counts after synthesis equal what the RTL declares.
@@ -1258,7 +1275,12 @@ tools is listed in 12.2, and most of it is not verified here.
 and the shuttle's precheck pin. The two sets are separate: nothing in the tapeout set is a default, the measurement
 flow and the validation do not use it, and no existing path or link changed when it was installed. Harden and check a
 layout for a shuttle with this set, and keep taking the numbers of a paper from the measurement set. Do not mix the two
-in one run.
+in one run. **Measuring the power of a layout that the tapeout set made is not mixing:** run the gate-level
+simulation and the power step of sections 7 and 8 on that layout's own netlist, SDF and SPEF, with the liberty
+files of the PDK it was made with (`/media/pdk/sky130_3e0e31d`) and the OpenSTA of the measurement set, and state
+all of that with the number (8.8). Such a number describes that layout, with its antenna diodes, fill and
+margins; do not compare it with a measurement-set number as if only the design differed. This path was not run
+on the reference installation yet.
 
 | what | version | where (reference installation) | pinned by |
 |---|---|---|---|
@@ -1504,3 +1526,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.33 | 2026-12-30 | owner's decisions, in the tools: `harden_ladder.sh` stops on a setup-only failure and on unclocked pins and writes `ladder.json` after every attempt (5.3); `check_metrics.py` and the ladder reject unclocked register or latch pins (6.2); `macro_config.py` uses cell padding 0 and has the macro-on-top floorplan as an option; the earlier 25 % die growth was 18 % (5.5) |
 | 6.34 | 2026-12-30 | corrections: `CTS_DELAY_BUFFER_DERATE_PCT` has no effect because OpenROAD's CTS never reads the value, not because of an integer division (3); the OpenSTA commit of LibreLane 3.1 is `e983e15` |
 | 6.35 | 2026-12-30 | LibreLane 3.1.1 is installed as a trial and 3.0.16 stays the default (owner's decision): what is fixed, still present, worse and new in it, the settings that keep a measurement comparable, and the probe's numbers (1.2); `GRT_ANTENNA_REPAIR_ITERS: 0` (5.1); the watchdog also reads the console log (5.3) |
+| 6.36 | 2026-12-30 | from the inbox, checked: CTS dummy loads (`clkloadN`) draw 2 to 4 % of a core's power and vary between layouts; `-dont_use_dummy_load` is not passed by LibreLane (3); how to measure the power of a layout made with the tapeout set (12.1) |
