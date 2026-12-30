@@ -4,7 +4,8 @@
 # Made from open_pdks 8afc834 libs.tech/openlane/sky130_fd_sc_hd/no_synth.cells (185 unique entries) by dropping the 91
 # drive-1 entries of the a*, o*, and*, or*, nand*, nor*, xor2, xnor2, inv, maj3, mux2i, fah*, ha and df* cells. Kept
 # out as before: every other PDK entry (lpflow, clock and delay cells, latches, enable and scan flip-flops, tri-states,
-# clock gates, drive-1 included). The PNR exclusion list (drc_exclude.cells) still applies to synthesis as well.
+# clock gates, drive-1 included). LibreLane excludes the place-and-route list (PNR_EXCLUDED_CELL_FILE) in synthesis
+# as well: sky130_hd_pnr_excluded_8afc834.cells keeps 8afc834's drc_exclude.cells there with later PDKs too.
 sky130_fd_sc_hd__clkbuf_1
 sky130_fd_sc_hd__clkbuf_16
 sky130_fd_sc_hd__clkbuf_2

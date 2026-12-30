@@ -37,6 +37,8 @@
 # utilisation gives a register its clock.
 # Existing runs with the ladder's tags (runs/u<U>, runs/u<U>_hold* beside the configuration) are never overwritten
 # unless OVERWRITE=1.
+# With LibreLane 3.1 or later, an attempt whose configuration sets RUN_ANTENNA_REPAIR: false and leaves
+# GRT_ANTENNA_REPAIR_ITERS above 0 gets a note after its verdict: 3.1 repairs antennas after global routing anyway.
 # Environment (defaults in brackets):
 #   LIBRELANE [/media/hardware_design_tools/librelane]   PDK_ROOT [/media/pdk/sky130_8afc834]   PDK [sky130A]
 #   DENSITY_ADD [10]: PL_TARGET_DENSITY_PCT = utilisation + DENSITY_ADD, at most 95
@@ -53,9 +55,17 @@
 #             far is above WD_STALL_VIOL and no later iteration has beaten it for WD_STALL_ITERS finished iterations
 #             (WD_STALL_ITERS=0 switches this rule off);
 #             WD_IDLE_H [12] hours without a finished iteration, WD_MAX_H [36] hours for any attempt;
-#             WD_POLL_S [60]: seconds between its checks
-#   JOBQ_THREADS (set by jobq on the reference installation; default 4): routing threads (DRT_THREADS) and LibreLane's worker limit (-j; also caps the parallel
-#   STA and RCX corners, whose STA_THREADS default would otherwise be every core)
+#             WD_POLL_S [60]: seconds between its checks;
+#             WD_TRACE: a file to which every check appends one line "<epoch s> <counts in the step log> <counts in the
+#             console log> <step log bytes>", to see when the watchdog saw each iteration
+#             The counts come from the routing step's log and from the attempt's console log (logs/librelane_<tag>.log),
+#             whichever has more: LibreLane writes the step log in blocks (8 kB under LibreLane 3.0; about 128 kB under
+#             3.1's Python 3.14, where the first count reaches the file only after about 50 iterations, usually when
+#             routing has ended) and echoes each line to the console at once.
+#   JOBQ_THREADS (set by jobq on the reference installation; default 4): LibreLane's worker limit (-j; also caps the
+#   parallel STA and RCX corners, whose STA_THREADS default would otherwise be every core) and OpenROAD's threads:
+#   DRT_THREADS (detailed routing only) up to LibreLane 3.0, OPENROAD_THREADS (every OpenROAD step) from 3.1 on; the
+#   version is read from $LIBRELANE/pyproject.toml
 #   PYTHONHASHSEED [0]: fixed, because LibreLane hands OpenROAD its excluded-cell list in the order of a Python set,
 #   which moves OpenROAD's heap addresses, and OpenROAD dcf3613 breaks some ties by address; with Python's hash
 #   randomisation, reruns differ (sky130 notes 11)
@@ -67,6 +77,16 @@ LIBRELANE="${LIBRELANE:-/media/hardware_design_tools/librelane}"
 PDK_ROOT="${PDK_ROOT:-/media/pdk/sky130_8afc834}"; export PDK="${PDK:-sky130A}"
 LAST_STEP="${LAST_STEP:-OpenROAD.STAPostPNR}"
 THREADS="${JOBQ_THREADS:-4}"
+LL_VERSION=$(sed -nE 's/^version *= *"([^"]+)".*/\1/p' "$LIBRELANE/pyproject.toml" 2> /dev/null | head -n 1 || true)
+LL31=""
+if [[ -z "$LL_VERSION" ]]; then
+  echo "note: no LibreLane version in $LIBRELANE/pyproject.toml: treated as before 3.1 (DRT_THREADS)" >&2
+elif [[ "$(printf '%s\n' 3.1 "$LL_VERSION" | sort -V | head -n 1)" == 3.1 ]]; then
+  LL31=1
+fi
+# LibreLane 3.1 renamed DRT_THREADS to OPENROAD_THREADS (the old name still works, with a deprecation warning) and
+# passes it to every OpenROAD step; 3.0 rejects the new name
+THREADS_VAR=DRT_THREADS; [[ -z "$LL31" ]] || THREADS_VAR=OPENROAD_THREADS
 export PYTHONHASHSEED="${PYTHONHASHSEED:-0}"
 HOLD_STEP="${HOLD_MARGIN_STEP:-0.1}"; HOLD_MAX="${HOLD_MARGIN_MAX:-0.5}"
 for U in $UTILS; do [[ "$U" =~ ^[0-9]+$ ]] || { echo "utilisations must be whole numbers: $UTILS"; exit 2; }; done
@@ -80,10 +100,16 @@ stop_group() {     # <pgid>: TERM to the whole process group, KILL after a minut
 }
 trap '[[ -n "$ACTIVE" ]] && stop_group "$ACTIVE"' INT TERM EXIT
 
-watchdog() {       # <run dir> [hold retry]: stop the active attempt when detailed routing cannot converge, or, in a
-                   # hold retry, when the hold repair after CTS found nothing; prints the reason
-  local run="$1" retry="${2:-}" seen=0 checked=0 best=0 besti=0 i last_change start now log reason prev gap
-  local poll="${WD_POLL_S:-60}" stall="${WD_STALL_ITERS:-5}"
+violations() {     # stdin: a routing log; prints the violation count of each finished iteration, in order. Whole
+                   # lines only: a log written in blocks can end inside "Number of violations = 3500." (read as 35)
+  grep -aoE 'Number of violations = [0-9,]+\.' | grep -oE '[0-9,]+' | tr -d ',' || true
+}
+
+watchdog() {       # <run dir> <hold retry: non-empty> <console log of the attempt>: stop the active attempt when
+                   # detailed routing cannot converge, or, in a hold retry, when the hold repair after CTS found
+                   # nothing; prints the reason
+  local run="$1" retry="${2:-}" clog="${3:-}" seen=0 checked=0 best=0 besti=0 i last_change start now log reason prev gap
+  local poll="${WD_POLL_S:-60}" stall="${WD_STALL_ITERS:-5}" coff="" cscan=0 csize m v vc n ns
   last_change=$(date +%s); start=$last_change; prev=$last_change
   while kill -0 "$ACTIVE" 2> /dev/null; do
     sleep "$poll"
@@ -95,13 +121,31 @@ watchdog() {       # <run dir> [hold retry]: stop the active attempt when detail
     gap=$(( now - prev - poll )); prev=$now
     (( gap > 180 )) && { last_change=$(( last_change + gap )); start=$(( start + gap )); }
     log=$(ls -t "$run"/*openroad-detailedrouting*/*.log 2> /dev/null | head -n 1 || true)
-    if [[ -n "$log" ]]; then
-      local v=() n
-      mapfile -t v < <(grep "Number of violations" "$log" | awk '{print $NF}' | tr -d '.,')
+    # The counts reach the step's log late: LibreLane writes it in blocks, 8 kB under LibreLane 3.0 and about 128 kB
+    # under 3.1 (Python 3.14). Under 3.1 routing starts about 40 kB into that log and an iteration adds about 1.7 kB,
+    # so the first count is written after about 50 iterations (the 336 routing logs of the reference installation had
+    # at most 49). The attempt's console log gets each line at once. Find where detailed
+    # routing starts in it, reading each part of the growing log once (Yosys alone can write 100 MB there), with an
+    # overlap for a line cut by the previous read.
+    if [[ -z "$coff" && -n "$clog" && -f "$clog" ]]; then
+      csize=$(stat -c %s "$clog")
+      m=$(tail -c +$(( cscan + 1 )) "$clog" | grep -a -b -m 1 -F "Running 'OpenROAD.DetailedRouting'" | cut -d: -f1 || true)
+      if [[ -n "$m" ]]; then coff=$(( cscan + m )); elif (( csize > 4096 )); then cscan=$(( csize - 4096 )); fi
+    fi
+    v=(); vc=()
+    [[ -z "$log" ]] || mapfile -t v < <(violations < "$log")
+    # Both logs have the same lines in the same order (the console's up to the next step's title, a line of ─), so the
+    # step log's counts are a prefix of the console's: the longer list is the routing so far, nothing counted twice.
+    # Without console lines (LibreLane's --condensed, another log format) the step log alone counts, as before.
+    [[ -z "$coff" ]] || mapfile -t vc < <(tail -c +$(( coff + 1 )) "$clog" | awk 'index($0, "───") == 1 { exit } { print }' | violations)
+    ns=${#v[@]}; (( ${#vc[@]} <= ns )) || v=("${vc[@]}")
+    [[ -z "${WD_TRACE:-}" ]] || echo "$now $ns ${#vc[@]} $(stat -c %s "$log" 2> /dev/null || echo 0)" >> "$WD_TRACE"
+    if [[ -n "$log$coff" ]]; then
       n=${#v[@]}
       [[ $n -ne $seen ]] && { seen=$n; last_change=$now; }
-      # LibreLane writes the step's log in 8 kB blocks, so several iterations can arrive at once: test every count
-      # that is new since the last look, not only the newest (a run at 3 500 after 10 iterations was missed that way)
+      # Several iterations can arrive at once (the step log's blocks, or a poll interval longer than an iteration):
+      # test every count that is new since the last look, not only the newest (a run at 3 500 after 10 iterations
+      # was missed that way)
       (( n < checked )) && checked=0                       # another log than at the last look: start again
       for (( i = checked; i < n; i++ )); do
         if (( i == 0 || v[i] < best )); then best=${v[i]}; besti=$i; fi
@@ -210,12 +254,12 @@ for U in $UTILS; do
     TAG="u$U${MARGIN:+_hold$MARGIN}"; LOG="$WORK/logs/librelane_$TAG.log"; T0=$(date +%s)
     echo "==== utilisation $U %, density $DENS %${MARGIN:+, hold margin $MARGIN ns}, run $TAG  ($(date '+%F %H:%M'))"
     OVR=(--override-config "FP_CORE_UTIL=$U" --override-config "PL_TARGET_DENSITY_PCT=$DENS"
-         --override-config "DRT_THREADS=$THREADS")
+         --override-config "$THREADS_VAR=$THREADS")
     for o in ${EXTRA_OVERRIDES:-}; do
       [[ -n "$MARGIN" && "$o" == PL_RESIZER_HOLD_SLACK_MARGIN=* ]] || OVR+=(--override-config "$o")
     done
     [[ -z "$MARGIN" ]] || OVR+=(--override-config "PL_RESIZER_HOLD_SLACK_MARGIN=$MARGIN")
-    ( cd "$WORK" && export _OPENLANE_MAX_CORES="$THREADS" THREADS PDK_ROOT TAG LIBRELANE LAST_STEP \
+    ( cd "$WORK" && export _OPENLANE_MAX_CORES="$THREADS" THREADS PDK_ROOT TAG LIBRELANE LAST_STEP LL31 \
         PRE_CTS_TCL="${PRE_CTS_TCL:-}" && exec setsid nice -n 19 bash -c '
       set -euo pipefail
       cfg=$1; shift
@@ -225,10 +269,11 @@ for U in $UTILS; do
       "${dev[@]}" "${ll[@]}" --overwrite --to OpenROAD.DetailedPlacement "$@" "$cfg"
       odb=$(ls -t "$(dirname "$cfg")/runs/$TAG"/*-openroad-detailedplacement/*.odb | head -n 1)
       echo "PRE_CTS_TCL: $PRE_CTS_TCL on $odb"
-      ODB="$odb" "${dev[@]}" openroad -exit -no_splash "$PRE_CTS_TCL"
+      # the OpenROAD of LibreLane 3.1 takes every core unless told otherwise (the one of 3.0 takes one)
+      ODB="$odb" "${dev[@]}" openroad -exit -no_splash ${LL31:+-threads "$THREADS"} "$PRE_CTS_TCL"
       exec "${dev[@]}" "${ll[@]}" --from OpenROAD.CTS --to "$LAST_STEP" "$@" "$cfg"' bash "$CFG" "${OVR[@]}" ) > "$LOG" 2>&1 &
     ACTIVE=$!
-    STOPPED=$(watchdog "$(dirname "$CFG")/runs/$TAG" "$MARGIN")
+    STOPPED=$(watchdog "$(dirname "$CFG")/runs/$TAG" "$MARGIN" "$LOG")
     wait "$ACTIVE" || true; ACTIVE=""
     RUN="$(dirname "$CFG")/runs/$TAG"
     if [[ "$STOPPED" == "hold repair found nothing" ]]; then
@@ -269,6 +314,19 @@ for U in $UTILS; do
     VERDICT=${VERDICT//[$'\t\n']/ }           # one line of the attempts file, whatever a grep above returned
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$U" "$DENS" "$TAG" "$USED" "$MIN" "$VERDICT" >> "$ATTEMPTS"
     echo "   $VERDICT  ($MIN min)"
+    # LibreLane 3.1's RUN_ANTENNA_REPAIR no longer switches off the antenna repair after global routing (it gates a
+    # step name the flow no longer has): say so when a configuration relies on it
+    [[ -z "$LL31" ]] || python3 - "$RUN" <<'PY' || true
+import glob, json, sys
+try:
+    c = json.load(open(f"{sys.argv[1]}/resolved.json"))
+except (OSError, ValueError):
+    sys.exit()
+if (c.get("RUN_ANTENNA_REPAIR") is False and c.get("GRT_ANTENNA_REPAIR_ITERS") and c.get("DIODE_CELL")
+        and glob.glob(f"{sys.argv[1]}/*-openroad-repairantennaspostgrt")):
+    print("   note: RUN_ANTENNA_REPAIR is false, yet LibreLane 3.1 ran its antenna repair after global routing "
+          "(GRT_ANTENNA_REPAIR_ITERS: 0 switches it off; sky130 notes 5.1)")
+PY
     if [[ "$VERDICT" == pass ]]; then
       mkdir -p "$WORK/runs"; ln -sfn "$RUN" "$WORK/runs/accepted"; ACCEPTED=$U
     fi

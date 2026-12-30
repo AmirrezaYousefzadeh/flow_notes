@@ -20,6 +20,16 @@ in_librelane() {   # run a command inside LibreLane's Nix environment (OpenROAD,
   nice -n 19 nix --extra-experimental-features "nix-command flakes" develop --accept-flake-config "$LIBRELANE" -c "$@"
 }
 
+librelane_version() {   # the version of the LibreLane tree $LIBRELANE (its pyproject.toml), e.g. 3.1.1
+  sed -nE 's/^version *= *"([^"]+)".*/\1/p' "$LIBRELANE/pyproject.toml" 2> /dev/null | head -n 1 || true
+}
+
+librelane_at_least() {  # <version>: true when $LIBRELANE is that version or newer; stops the script when unknown
+  local v; v=$(librelane_version)
+  [[ -n "$v" ]] || { echo "cannot read the LibreLane version from $LIBRELANE/pyproject.toml" >&2; exit 2; }
+  [[ "$(printf '%s\n' "$1" "$v" | sort -V | head -n 1)" == "$1" ]]
+}
+
 load_design() {    # <design dir>: sets D and sources its design.sh
   D="$(cd "$1" && pwd)"
   [[ -f "$D/design.sh" ]] || { echo "no design.sh in $D"; exit 2; }
