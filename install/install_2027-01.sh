@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tool update of 2027-01 on the reference installation (approved by the owner on 2026-12-30): LibreLane 3.1 with the
-# sky130 PDK it pins, installed NEXT TO 3.0.16. It becomes the default only after validation on the reference set
-# (step "switch", run by the maintainer). Earlier versions stay installed: projects that pin them keep them.
+# LibreLane 3.1 with the sky130 PDK it pins, installed NEXT TO 3.0.16 on the reference installation as a TRIAL
+# (owner's decisions of 2026-12-30: installed, then kept as a trial only; 3.0.16 stays the default, UPSTREAM.md).
+# There is no switch step: making it the default needs a new decision and a validation on the reference set.
 # Usage: install_2027-01.sh <step>   steps: librelane | pdk | versions | switch
 # Each step goes through the job queue. Nix runs in its daemon, outside the queue: every call is capped, and the
 # librelane step stops if Nix would compile a tool instead of downloading it.
@@ -44,7 +44,7 @@ case "${1:?step}" in
     "${NIX[@]}" develop "${CAP[@]}" --accept-flake-config "$LL" -c bash -c "$versions"
     ;;
   switch)
-    echo "not yet: the set is not validated (validation/README.md)"; exit 3
+    echo "3.1.1 is a trial only; 3.0.16 stays the default (UPSTREAM.md)"; exit 3
     ;;
   *) echo "unknown step $1"; exit 2 ;;
 esac

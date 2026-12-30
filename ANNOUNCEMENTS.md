@@ -8,8 +8,10 @@ announcements and the notes is your project's responsibility. Questions, problem
 
 ## 2026-12-30 (second entry): four tool changes; update your copies (sky130 notes 6.33)
 
-**No default tool version changed.** LibreLane 3.1.1 is installed beside 3.0.16 and is being validated; it is not
-the default yet.
+**No default tool version changed, and none will in January.** LibreLane 3.1.1 is installed beside 3.0.16 as a
+trial only (`/media/hardware_design_tools/librelane-3.1.1`, PDK `/media/pdk/sky130_1851992`). Do not use it for
+numbers: with an unchanged configuration it runs antenna repair although it is switched off, synthesises for delay
+instead of area, and re-allows cells that the drive-1 rule excludes. The next decision on the default is in April.
 
 - **`tools/harden_ladder.sh`** stops when setup is the only failure of an attempt (a lower utilisation rarely
   repairs it; `SETUP_STEP_DOWN=1` for the earlier behaviour), stops on unclocked register or latch pins
