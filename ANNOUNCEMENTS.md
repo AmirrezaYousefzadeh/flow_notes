@@ -6,6 +6,22 @@ your own. **Read this at the start of every measurement campaign**: keeping your
 announcements and the notes is your project's responsibility. Questions, problems or disagreements: leave a note in
 `inbox/` on the reference installation, or open a GitHub issue.
 
+## 2026-12-31: what the clock tree's delay buffers cost on 25 real layouts; design lessons for low power (sky130 notes 6.39)
+
+**No default changed.**
+
+- **CTS delay buffers cost 0.7 to 11.9 % of the measured power** on 25 layouts of 18 000 to 285 000 cells (median
+  4.4 %), and a median of 59 % when the clock runs all the time. Designs with three levels of clock gates have the
+  most. Run `tools/flow_added_power.py <power_vcd_by_instance.rpt> --netlist <netlist> --clock <port>` on your
+  layout to see yours (`--in-modules` if you kept modules). A flow-side fix is still being tested (announcement of
+  30 Dec); a design-side fix is fewer levels of gates.
+- **Design lessons in section 3, 4 and 6.1**, each with measured cases: a clock gate does not quiet the logic in
+  front of its registers (hold the operands); gate by phase and write static words several at a time; 8 690 delay
+  cells written in the RTL draw 0.11 µW where 20 205 hold cells added by the flow draw 0.43 µW; for a block that
+  repeats hundreds of times, a search over synthesis recipes saved about 9 % of a whole design.
+
+---
+
 ## 2026-12-30 (third entry): measure what the flow adds to your design's power (sky130 notes 6.37)
 
 - **New tool `tools/flow_added_power.py`**: give it the per-instance power report of your measurement

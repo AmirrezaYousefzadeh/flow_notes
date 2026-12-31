@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Power of the cells that the flow added to a design, by kind (sky130 notes 3 and 8).
 
-Usage: flow_added_power.py <power_vcd_by_instance.rpt> [--synth <synthesised netlist>] [--json <file>] [--top N]
+Usage: flow_added_power.py <power_vcd_by_instance.rpt> [--synth <synthesised netlist>] [--in-modules] [--json <file>]
+                           [--top N]
                            [--netlist <netlist the power run read> --clock <port>[,<port>...]]
 
 Reads OpenSTA's per-instance power report (tools/power_sta.tcl writes it: `report_power -instances`, one line per
@@ -20,6 +21,12 @@ With --synth, a name that the synthesised netlist already has counts as design w
 may call an instance wire1). A power number says little about a design if a fifth of it is cells nobody designed:
 read this table before comparing two layouts, and before blaming the RTL for a difference.
 The report is the power before any root-clock correction (tools/root_clock_correction.py).
+The repairs put their cells into the module of the net they repair, so in a design with kept modules half of the
+hold and repair buffers can carry a module path in front of their name (u_core_u_row_3_hold12 after the renaming of
+tools/legal_names.py). --in-modules counts a name that ENDS like a hold or repair buffer after such a path as one
+(port buffers and clock cells are never inside a module). A designer's instance with such an ending would then be
+miscounted: --synth protects every name, and every ending of a name after a path separator, that the synthesised
+netlist has. Without --in-modules the table is by the start of the name only, and a note says how many it missed.
 
 Names miss the clock cells that have another name: the design repair after CTS puts repeaters (wire*, max_length*,
 ...) on clock nets. With --netlist (the netlist the power run read) and --clock (its clock ports) the tool first walks
@@ -76,13 +83,34 @@ ON_CLOCK = {"clock buffers": "tree buffers", "delay buffers": "delay buffers", "
 FIELDS = ("cells", "internal_W", "switching_W", "leakage_W", "total_W")
 
 
+INSIDE = re.compile(r".*[_/.](hold|rebuffer|split|place|fanout|max_cap|max_length|load_slew|wire|clone)\d+$")
+OPT = {"inside": False, "plain": set(), "missed": 0, "example": ""}      # --in-modules, set in main()
+
+
+def plain(name):                                   # the plain name tools/legal_names.py gives an escaped identifier
+    return re.sub(r"[^A-Za-z0-9_]", "_", name.replace("\\", ""))
+
+
 def kind_of(name, synth):
     if name in synth:
         return "design"
     for kind, pat in KINDS:
         if pat.match(name):
             return kind
+    m = INSIDE.match(name)
+    if m:                                          # ends like a repair cell after a module path
+        p = plain(name)
+        if not any(p[i:] in OPT["plain"] for i in [0] + [j + 1 for j, c in enumerate(p) if c == "_"]):
+            if OPT["inside"]:
+                return "hold buffers" if m.group(1) == "hold" else "repair buffers"
+            OPT["missed"] += 1; OPT["example"] = OPT["example"] or name
     return "design"
+
+
+def missed_note():
+    if OPT["missed"]:
+        print(f"note: {OPT['missed']} instances counted as design end like a hold or repair buffer inside a module "
+              f"(e.g. {OPT['example']}): --in-modules counts them as such")
 
 
 def norm(name):
@@ -283,6 +311,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("report")
     ap.add_argument("--synth", help="synthesised netlist: its instance names are design cells")
+    ap.add_argument("--in-modules", action="store_true",
+                    help="count names that end like a hold or repair buffer after a module path as such")
     ap.add_argument("--json")
     ap.add_argument("--top", type=int, default=0, help="also list the N largest flow-added instances")
     ap.add_argument("--netlist", help="the netlist the power run read: find the cells on the clock by connectivity")
@@ -293,8 +323,10 @@ def main():
     synth = set()
     if a.synth:      # instance names of a structural netlist: "<cell> <name> (", escaped names up to the blank
         synth = set(re.findall(r"^\s*[A-Za-z_]\w*\s+(\\\S+|[A-Za-z_][\w$]*)\s*\(", open(a.synth, errors="replace").read(), re.M))
+    OPT["inside"], OPT["plain"] = a.in_modules, {plain(n) for n in synth}
     if a.netlist:
-        return by_connectivity(a, synth)
+        by_connectivity(a, synth)
+        return missed_note()
     sums, rows = {}, []
     for line in open(a.report, errors="replace"):
         f = line.split()
@@ -322,6 +354,7 @@ def main():
     print(f"added by the flow: {added*1e6:.4f} µW, {100*added/grand:.1f} % of the report's total")
     for total, k, name in sorted(rows, reverse=True)[:a.top]:
         print(f"  {total*1e6:10.4f} µW  {k:14s} {name}")
+    missed_note()
     if a.json:
         json.dump({"total_W": grand, "flow_added_W": added,
                    "kinds": {k: dict(zip(("cells", "internal_W", "switching_W", "leakage_W", "total_W"), s))

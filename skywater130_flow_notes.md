@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.38, last updated 2026-12-30.** The full history is in "Version history" at the end.
+**Version 6.39, last updated 2026-12-31.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -376,9 +376,9 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
   skew between gated and ungated domains; `-balance_levels` equalises buffer counts, not delays (OpenROAD issue
   #4185). Check hold on paths that cross a gate. LibreLane can also infer ICGs in Yosys (`SYNTH_CLOCKGATE_*`), but
   direct instantiation keeps the names and the control.
-- **Many small flip-flop gates in two levels on a large die are the hardest case for hold.** A decoder with 196 000
-  cells after synthesis on a 10.6 mm² die had 1 388 clock gates in two levels for 53 497 clock pins, about 39 sinks
-  per gate. It failed hold in all three attempts, with the hold margin after global routing at 0.3, 0.4 and 0.5 ns
+- **Many small flip-flop gates in several levels on a large die are the hardest case for hold.** A decoder with
+  196 000 cells after synthesis on a 10.6 mm² die had 1 388 clock gates in three levels (10, 1 266 and 112; earlier
+  versions of these notes said two) for 53 497 clock pins, about 39 sinks per gate. It failed hold in all three attempts, with the hold margin after global routing at 0.3, 0.4 and 0.5 ns
   (worst −0.50, −0.08 and −0.52 ns at `max_ff`; 454, 2 and 52 violations).
   - Every violation was captured behind a second-level gate, in one of two identical banks.
   - Gate clock pins saw slews of 2.3 to 3.5 ns at ff, and CTS balanced the latencies with long chains of delay
@@ -389,6 +389,25 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     fix its gates. The remedies of 5.1 (`CTS_APPLY_NDR: none`) and 9.2 (gates fixed at the centre of their sinks)
     were not tried, nor a larger margin after CTS; whether they close such a case is not known. Each attempt took
     7 to 8 h.
+  - **Three changes in the RTL each gave an accepted layout** (later designs of the same family, checked on
+    2026-12-31; one layout each, and none is a clean test of one change):
+    - six `dlygate4sd3_1` per bit on the two kinds of failing paths (128 chains, 768 cells, behind the synthesis
+      define): accepted at the first attempt with the same 0.3 ns margin, worst hold +0.12 ns over nine corners,
+      every path behind a chain above +0.28 ns. The 768 cells draw 0.05 µW. The slew repair turned 61 of them
+      into buffers, and each chain kept at least five;
+    - five clock gates per row of 80 flip-flops instead of one (960 row gates of 16 flip-flops), hardened with
+      the gates fixed before CTS (9.2): accepted, +0.07 ns at ff. The 960 gates draw 0.01 µW, because their
+      clocks stop after the load. That circuit also had fewer neuron gates, and its runs cannot separate the
+      finer gates from the fixed ones;
+    - the parameters written several at a time through a short shift register: 641 gates in two levels (10 on
+      the root) instead of 1 388 in three, plus 5 470 delay cells in the RTL on paths between gated trees:
+      accepted at the second attempt (0.4 ns).
+  - **The failure was not a property of the Verilog alone.** The same hand-written Verilog with sparser weights
+    (8 283 fewer cells after synthesis) failed at 0.3 ns by 0.70 ns and was accepted at 0.4 ns. With the spread
+    of the three attempts above, one attempt per variant proves little.
+  - **Levels of gates can be harmless when the first level is large.** A design with five first-level gates, one
+    of them in front of 780 per-neuron gates, was accepted at the first attempt with 1 535 hold cells (1.3 % of
+    its cells, 0.02 µW).
 
   Prefer fewer, larger gates (the fan-out rule above). With many small ones, run `tools/check_clock_nets.py` on the
   run: it flagged slow clock pins (clock-gate inputs or register clocks, 1.1–1.4 ns at tt) after global routing in
@@ -461,6 +480,21 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     correction the power moved from 2.4417 to 2.4323 µW (−0.4 %). This is one design of 600 cells with one macro
     and one clock gate. The latch core and the adder-tree core were in the queue when this was written; do not
     take the switch as a rule yet.
+  - **On 25 more layouts** (decoders of one family by several designers, 18 000 to 285 000 cells, most of them
+    with the clock stopped for more than 99 % of the time; `tools/flow_added_power.py --netlist` on one session
+    each, 2026-12-31): before the root-clock correction the delay buffers on the root clock are 3.6 to 72.5 % of
+    the power (median 59 %), the root's tree buffers 14 to 41 % (median 22 %) and the whole root network 23 to
+    93 % (median 85 %). Every delay buffer is a `clkbuf_16`, the root buffer cell (5.1).
+  - **After the correction they are still 0.7 to 11.9 % of the measured power** (median 4.4 %; 0.005 to
+    1.14 µW), because many of them sit behind clock gates, where the correction does not reach. In these layouts
+    the gated ones cost more than the root ones (median 0.24 against 0.12 µW).
+  - **Levels of clock gates multiply them.** The seven designs with three levels of gates have 30 to 53 delay
+    buffers on the root and 87 to 263 behind gates, 6.6 to 11.9 % of their measured power; their 8 to 14
+    flip-flops on the free clock sit behind chains of 14 to 21 delay buffers. Many first-level gates add root
+    chains as well (50 first-level gates, 53 root delay buffers). Fixing the gates before CTS does not change the
+    counts. Of two designs with identical outputs, the one with two levels of gates (15 on the root, 666 behind
+    them) has 85 delay buffers where the one with three levels has 254, and 0.28 µW of its 0.44 µW saving in the
+    gated clock trees is delay buffers.
   - **A smaller root buffer shrinks them too, without a changed script** (`CTS_ROOT_BUFFER`, 5.1): CTS takes the
     root buffer for its delay buffers. In the trial of 2026-11-22 on the adder-tree core, 3 `clkbuf_16` delay
     buffers at 0.081 µW became 13 `clkbuf_4` at 0.033 µW, and the buffers of the tree fell from 0.148 to
@@ -480,12 +514,39 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     delay-buffer item above for the two switches together.
   - On the stored reference layouts the dummy loads are 1.0 % of the power before the root-clock correction:
     123 cells on the latch core (0.224 µW, 0.213 of it in one cell on the root clock) and 440 on the adder-tree
-    core (0.0055 µW, all behind clock gates; 45 of them are `bufinv_16`).
+    core (0.0055 µW, all behind clock gates; 45 of them are `bufinv_16`). On the 25 layouts of the delay-buffer
+    item they are 0.1 to 6.7 % before the correction and 0.1 to 4.8 % of the measured power (median 1.1 %); the
+    highest share is a design without clock gates, with 185 dummy loads on its root clock.
   - A script that finds the clock tree by instance name (`clkbuf`, `delaybuf`) misses these cells: one such table
     was 25 to 49 µW short. Sort by cell type and by the clock net at pin `A`.
   - LibreLane 2.4.6 builds another tree (12.1): the same designs had 151 to 218 dummy loads and no delay buffers
     there, against 48 to 115 and 9 to 14 here (with different settings, so not a comparison of the tools). The
     clock tree of a layout from the tapeout set is not the one a measurement-set layout shows.
+- **A clock gate does not quiet the logic in front of its registers.** One design scanned one value per clock
+  cycle and gave every unit its own multiplier and adder. Its gates stopped the accumulators for zero terms, but
+  the operands of all multipliers still changed in every scan cycle. It drew 27.5 µW with 92 000 cells on
+  1.78 mm², and its power did not follow its input: 27.46 to 27.66 µW over sessions whose event counts differ by
+  a factor of two. Its evaluation put 55 % of the power in that logic (one session, not checked again here).
+  Hold the operands (operand isolation), or share the arithmetic.
+- **Gate by phase, and write static words several at a time.** Two designs with identical outputs on every bin
+  differ in their gating (their layouts differ in more: 22 against 20 % utilisation, fixed gates in one, narrower
+  sums). One has a gate per phase of each block instead of a gate per block that runs whenever the block is busy,
+  and collects static configuration words in a shift register and writes several at a time: 187 gates instead of
+  1 481 for those words. Its clock trees behind the gates draw 0.63 instead of 1.06 µW, and the whole design 3.38
+  instead of 4.06 µW (−17 %). The price was 7 354 more delay cells in the RTL between registers behind different
+  gates (+0.11 µW).
+- **A shared decoder trades gates for buffers.** Eight neurons sharing one ROM row decoder saved about 50 000
+  gates, but each shared line then drove about 32 inputs, and the design repair added 47 198 buffers; its
+  designers measured 2.6 % less power (one session). Another design shared a decoder among 24 neurons and got
+  4 617 buffers inside the decoders. See the fan-out tree rule above.
+- **Design choices above the flow that paid** on that decoder family (circuits that stop their clock between
+  bins; each comparison changes several things at once):
+  - compute only changes, and pass a signal on only when it moved by a dead-band: 8.63 to 5.20 µW at the same
+    score;
+  - let a slow block step only when enough input events have arrived: the same score with 46 % less power;
+  - fixed combinational layers behind registers that change once per bin, with no clock of their own: 0.47 µW
+    for a whole design;
+  - a serial engine saves cells, not power: 0.23 nJ per clock cycle, but 150 cycles per bin and 9.64 µW.
 - **Mind the names that hierarchy creates.** `(* keep_hierarchy *)` modules and generate blocks become escaped names
   with dots and slashes in the routed netlist. That is allowed, but then you must use the renaming of section 5.4.
 - **No unintended latches.** Check that the latch and flip-flop counts after synthesis equal what the RTL declares.
@@ -508,7 +569,16 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
   25 to 52 % more than after synthesis, median 32 % for the ten at 20–22 %. A small design with many hold cells
   grows most (6.1). With a cap on routed cells, stay below about two thirds of it after synthesis. A design with
   336 000 cells after synthesis (650 000 instances with taps on 13.3 mm²) did not clear its global-routing overflow
-  in 8 h.
+  in 8 h. Later layouts of the family (158 000 to 238 000 cells after synthesis) grew by 25 to 49 %. One met
+  timing at all nine corners and still went from 238 423 to 341 257 cells: about 59 000 buffers for slow edges,
+  fan-out and long wires, 18 100 clock-tree cells and 23 400 hold cells.
+- **For a small block that repeats hundreds of times, search the synthesis recipes.** Two designs replaced the
+  adder of each neuron (124 to 135 cells from the default script) by a netlist of 108 to 111 cells, found by
+  trying many ABC recipes, scoring each by its power on signals recorded in the routed circuit, and proving the
+  result equal. Both give the outputs of their source design on every bin. The whole designs draw 17.4 % and
+  13.0 % less than their sources; in the second, the two blocks with new netlists account for 8.7 %, and the
+  designers of the first attribute about 12 % to theirs. The flow kept every placed cell and resized fewer than
+  1 %. Such netlists are the stored result of a search with a time limit: keep the script and the proof.
 - Synthesis-only code goes behind a define in `VERILOG_DEFINES`.
 - **Kept parametrised modules stop LibreLane after synthesis** with "N Unmapped Yosys instances found": its checker
   counts every `$`-named cell type, and kept sub-modules of a parametrised module are named `$paramod\...`, so each
@@ -639,7 +709,7 @@ hand ran 2.8 days before anyone noticed.
     the overflow of the routing without remedy A (11 755 against 3 735).
 - **When the hold repair after global routing logs `RSZ-0064`** ("Unable to repair all hold checks within margin"),
   read which endpoint it stalled on: a larger margin will not help that endpoint.
-  - On the decoder with two levels of clock gates (section 3) it found 9 535, 13 818 and 19 823 endpoints below its
+  - On the decoder with three levels of clock gates (section 3) it found 9 535, 13 818 and 19 823 endpoints below its
     0.3, 0.4 and 0.5 ns margins, and inserted only 152, 228 and 1 521 buffers.
   - In each attempt it spent nearly all its iterations on the same endpoint and left it at an estimated +0.18 ns.
     The larger margins only added buffers elsewhere.
@@ -820,12 +890,21 @@ it is characterised at −40 °C.
     the total by 8.5 % (500 bins of one session; that layout needed the 0.4 ns hold retry).
   - A delay cell behind a flip-flop toggles at most once per clock. Where a design has short register loops and
     timing to spare, consider putting the delay there yourself.
+  - More cases (means of three sessions): 8 690 delay cells written in the RTL of one design draw 0.11 µW, while
+    the 20 205 hold cells that the flow added to it draw 0.43 µW.
+  - The slew repair turns some RTL delay cells into buffers: 61 of 768, 374 of 9 266 and 299 of 8 690 in three
+    designs, 1 to 3 in nine others, none in seven. Write a chain of several cells where the delay must survive.
+  - A sum that loops through its own adder attracts hold cells as a membrane does: in a design that protected
+    only its membranes, the evaluation counts 3 408 of the 7 699 hold cells in two layers of such sums (the split
+    was not checked again here).
 - **One clock gate for a whole register file gives every stored bit a hold cell.** A bit that keeps its value loops
   from Q through the write multiplexer back to D. With the 0.25 ns clock uncertainty plus a 0.3 ns repair margin, the
   repair put a `dlygate4sd3` on 6 159 of 6 176 such loops behind one `dlclkp_1`: 6 669 hold cells in all, 17 % of
   a 39 000-cell design and 7 % of its power, mostly leakage, although they never switch while it decodes. A gate per
   word avoids the loop but makes many small gated nets (section 3). Only the first side was measured, and only at
-  that margin; the default 0.1 ns margin was not.
+  that margin; the default 0.1 ns margin was not. The other side, on another design and so not a clean pair:
+  3 104 static bits in 97 rows of latches, written through a block gate and a row gate and never clocked after
+  the load, got 870 hold cells in a 37 900-cell design.
 - Any SDC change means hardening again. Removing a latch waiver added 53 hold buffers to one design and 930 to
   another.
 
@@ -1065,11 +1144,16 @@ OpenSTA takes the activity from the clock definition, whatever the annotation sa
 power, and scripts that read a liberty "if the file exists" hide that. In the `ms` and `hs` libraries even the antenna
 diode has no liberty (section 9.4).
 
-**8.4 SPEF.** Zero `spef line N, net/instance ... not found` warnings (section 5.4). Without SPEF OpenSTA loads the nets with pin capacitances only, and sky130's wire-load tables are tiny: `set_wire_load_model Large` raised a 1.7 mm multiplexer core's energy by 1.8 %, while its SPEF moved the switching share of the busy power from 17 to 57 % (the total +2 to +7 %, as the repair had also resized cells), and its clock tree raised the idle power with a running clock 2.6 times. Report a synthesis netlist's power as such, never as a layout's.
+**8.4 SPEF.** Zero `spef line N, net/instance ... not found` warnings (section 5.4). Without SPEF OpenSTA loads the nets with pin capacitances only, and sky130's wire-load tables are tiny: `set_wire_load_model Large` raised a 1.7 mm multiplexer core's energy by 1.8 %, while its SPEF moved the switching share of the busy power from 17 to 57 % (the total +2 to +7 %, as the repair had also resized cells), and its clock tree raised the idle power with a running clock 2.6 times. Report a synthesis netlist's power as such, never as a layout's. Another case: an estimate from a synthesised netlist (zero delay, 100 bins) gave 2.76 µW where the layout measured 7.27 µW; the clock trees (1.92 µW) and 65 115 added cells (19 612 hold cells and 45 503 repair buffers, a quarter of all cells) explain 3.5 of the missing 4.5 µW.
 
 **8.5 Report the energy, not only the power.** Window average power, energy per inference or bin, and a breakdown by
 cell class (logic, clock tree, flip-flops, latches, hold cells, repair buffers, macros, leakage) find the cause of a
 surprise quickly. Record the clock period actually used in the result file, not a default from a comment.
+Orders of magnitude, from 25 layouts of 18 000 to 285 000 cells that stop their clock between bins (drive-1
+synthesis, tt): leakage 2.7 to 4.7 nW per 1 000 routed cells; switching energy 0.08 to 0.75 nJ per working clock
+cycle; in the designs of about 150 000 to 285 000 cells, logic 30 to 40 % of the power, the clock trees behind the gates 18 to
+26 %, leakage 12 to 30 % and hold delay cells 4 to 8 % (the classes overlap: leakage is counted inside each).
+`tools/flow_added_power.py` gives the part that the flow added.
 
 **8.6 Reuse a simulation only for identical inputs.** Stamp it with a hash of the netlist, SDF, SPEF, stimulus and
 configuration image, leaving out the `*DATE` and `(DATE ...)` header lines, which change on every run. Every script
@@ -1169,7 +1253,9 @@ one cycle after the last word.
   overwrites one entry and that gate's `CLK` stays unconnected (OpenROAD issue #9816, fixed by PR #9864 on
   2026-03-27, after `dcf3613`). The row is then never written. It hit 3 of 4 layouts of two latch cores with 113 and
   165 row clock gates on one gated clock (one gate each time), and none of the cores with few gates per clock net
-  checked so far. LibreLane stops at its disconnected-pins checker, but only after detailed routing;
+  checked so far. Four more designs with 1 189 to 2 861 gates on one clock net hit it, and the retry with fixed
+  gates passed each time (in one only together with a 0.4 ns hold margin); three designs with 540 to 936 gates
+  behind one gate never did. LibreLane stops at its disconnected-pins checker, but only after detailed routing;
   `harden_ladder.sh` stops there too instead of trying a sparser utilisation. Twelve CTS option changes on a failing layout (macro clustering sizes
   and diameters, no sink clustering, balanced levels, no dummy loads, no insertion delay, obstruction awareness on and
   off, one clustering level, no buffer distance, no wire-length repair) all lost the same gate; a macro clustering
@@ -1560,3 +1646,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.36 | 2026-12-30 | from the inbox, checked: CTS dummy loads (`clkloadN`) draw 2 to 4 % of a core's power and vary between layouts; `-dont_use_dummy_load` is not passed by LibreLane (3); how to measure the power of a layout made with the tapeout set (12.1) |
 | 6.37 | 2026-12-30 | new `tools/flow_added_power.py`: the power of the cells the flow added, by kind. On the stored reference layouts the CTS delay buffers are 15 to 45 % of the power before the root-clock correction, which hides them; `-no_insertion_delay` removed them on the SRAM22 probe (−44 %), larger designs are in the queue (3) |
 | 6.38 | 2026-12-30 | `tools/flow_added_power.py` follows the clock by connectivity (`--netlist`, `--clock`) and splits it into root and gated; its total equals OpenSTA's clock group on seven stored runs. Corrected figures for the reference layouts: the delay buffers are nearly all on the root clock, two clock repeaters named `wire*` draw 10 % on the latch core, and what remains after the root-clock correction (3) |
+| 6.39 | 2026-12-31 | from the inbox, each number checked against the layouts' own result files: low-power lessons of 25 layouts of one decoder family. CTS delay buffers are a median 59 % of the power before the root-clock correction and 0.7 to 11.9 % after it, and levels of clock gates multiply them; RTL changes that closed the hold failure of the decoder with many small gates, which has three levels of gates, not two; operand isolation, gating by phase, shared decoders, design choices that paid (3); a search over synthesis recipes, cell growth (4); RTL delay cells, latch rows (6.1); a pre-layout estimate, orders of magnitude (8.4, 8.5); more cases of the lost clock (9.2). `tools/flow_added_power.py --in-modules` counts the repair cells inside kept modules |
