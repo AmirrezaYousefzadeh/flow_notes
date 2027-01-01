@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.42, last updated 2027-01-01.** The full history is in "Version history" at the end.
+**Version 6.43, last updated 2027-01-01.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -676,8 +676,9 @@ flow's template (`tools/reference_flow/config.template.yaml`) is an example, wit
 **A latch design can miss setup by rounding.** Where a latch borrows time its setup slack is exactly 0, and OpenSTA
 can print −1.6e-6 ns (1.6 fs) for it. LibreLane counts that as one setup violation, and `harden_ladder.sh` and
 `check_metrics.py` reject the run: one layout of the latch core with hold met at all nine corners was rejected for
-it, and the ladder stopped there as for any setup-only failure (5.3). Look at the size of a setup miss before you
-believe it.
+it, and the ladder stopped there as for any setup-only failure (5.3). Since 2027-01-01 (owner's decision) the
+ladder, `check_metrics.py` and the validation's sign-off count a setup or hold miss below 0.001 ns as met; the
+result files keep the exact value. Copies of the tools from before that date reject such a run.
 
 **5.2 Accept a run only when all of these hold:**
 - the detailed router's DRC count is 0;
@@ -1699,3 +1700,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.40 | 2026-12-31 | measured: the smaller root buffer on the latch core (−4.9 % measured, −50 % before the root-clock correction, no extra hold attempt), and the root buffer and the two CTS switches together on the SRAM22 probe (−64 % before the correction) (3, 5.1) |
 | 6.41 | 2027-01-01 | measured: without CTS latency balancing the adder-tree core gains 3.5 %, the latch core fails hold by 2 to 3 ns at 30 %, and the large decoder with three levels of clock gates is accepted; the flow-side remedies on that decoder (no clock NDR, fixed gates) cut its run from 455 to 163 min and its hold failure from 0.50 to 0.09 ns (3); a setup miss of 1.6 fs on a latch design (5.1) |
 | 6.42 | 2027-01-01 | corrections to 6.41: the latch core's failures without latency balancing are the detoured clock net of 5.3, traced to the same branch as in the baseline's failing attempt; what the two runs on the large decoder show waits for its control (3). The clock-net checker on 17 later attempts: all 8 failures above 2 ns warned, 2 of 5 small failures, 1 false alarm in 4 passes (5.3) |
+| 6.43 | 2027-01-01 | owner's decision: a setup or hold miss below 0.001 ns counts as met in `harden_ladder.sh`, `check_metrics.py` and the validation's sign-off (5.1) |

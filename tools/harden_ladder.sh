@@ -7,7 +7,8 @@
 # Result: <work dir>/runs/accepted -> the accepted run (absent if none passed), <work dir>/ladder.json (all attempts),
 #         <work dir>/logs/librelane_u<U>.log per attempt. Exit status 0 if a run was accepted, 1 otherwise.
 #         ladder.json is rewritten after every attempt, so a cancelled ladder keeps the attempts it finished.
-# Acceptance (from the run's final/metrics.json): route__drc_errors 0, timing__setup__ws >= 0 and timing__hold__ws >= 0
+# Acceptance (from the run's final/metrics.json): route__drc_errors 0, timing__setup__ws and timing__hold__ws >= 0
+# (a miss below 0.001 ns counts as met: rounding of a latch's borrowed slack)
 # (LibreLane's worst over all its STA corners, setup included: stricter than its own checkers, which check setup at
 # the typical corners only and do not run with --to OpenROAD.STAPostPNR), design__power_grid_violation__count 0, and a
 # STAPostPNR step in the run (without it, RUN_MCSTA: false or an earlier LAST_STEP, the slacks are pre-placement
@@ -189,9 +190,11 @@ drc, setup, hold, pdn = (get(k) for k in ("route__drc_errors", "timing__setup__w
                                           "design__power_grid_violation__count"))
 corners = {k.split(":", 1)[1]: v for k, v in m.items() if k.startswith("timing__setup__ws__corner:") and v is not None}
 if drc: problems.append(f"{drc} routing DRC errors")
-if setup is not None and setup < 0:     # with the worst corner, which the setup-only stop names
+# a miss below 0.001 ns counts as met, as in check_metrics.py: a latch that borrows time has slack 0, which OpenSTA
+# can print as -1.6e-6 ns (sky130 notes 5.1)
+if setup is not None and setup < -0.001:     # with the worst corner, which the setup-only stop names
     problems.append(f"setup slack {setup:.3f} ns" + (f" at {min(corners, key=corners.get)}" if corners else ""))
-if hold is not None and hold < 0: problems.append(f"hold slack {hold:.3f} ns")
+if hold is not None and hold < -0.001: problems.append(f"hold slack {hold:.3f} ns")
 if pdn: problems.append(f"{pdn} power-grid violations")
 # registers and latches without a clock, as in check_metrics.py: OpenSTA's check_setup count at every corner of the
 # last STAPostPNR step (no line: none; no check_setup section: not known)

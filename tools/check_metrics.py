@@ -120,9 +120,11 @@ def main():
     if not a.signoff and summary.get("librelane_timing_post_route") is False:
         reasons.append("no STAPostPNR step in the run (RUN_MCSTA off or the run stopped earlier): its slacks are "
                        "pre-placement values")
-    if summary["setup_ws_ns"] is None or summary["setup_ws_ns"] < 0:
+    # a miss below 0.001 ns counts as met (owner's decision, 2027-01-01): where a latch borrows time its slack is
+    # exactly 0, and OpenSTA can print -1.6e-6 ns for it (sky130 notes 5.1). The summary keeps the exact value.
+    if summary["setup_ws_ns"] is None or summary["setup_ws_ns"] < -0.001:
         reasons.append(f"setup slack {summary['setup_ws_ns']} ns at {a.corner}")
-    if summary["hold_ws_ns"] is None or summary["hold_ws_ns"] < 0:
+    if summary["hold_ws_ns"] is None or summary["hold_ws_ns"] < -0.001:
         reasons.append(f"hold slack {summary['hold_ws_ns']} ns at {a.corner}")
     if summary.get("spef_unmatched"):
         reasons.append(f"{summary['spef_unmatched']} SPEF entries without a match in the sign-off timing")

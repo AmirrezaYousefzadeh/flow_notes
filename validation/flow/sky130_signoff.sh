@@ -38,8 +38,9 @@ for log in sorted(glob.glob(f"{out}/*.log")):
         problems.append(f"{name}: no result (see {log})"); continue
     r["spef_unmatched"] = unmatched
     corners[name] = r
-    if r["setup_ws_ns"] < 0: problems.append(f"{name}: setup {r['setup_ws_ns']:.3f} ns")
-    if r["hold_ws_ns"] < 0: problems.append(f"{name}: hold {r['hold_ws_ns']:.3f} ns")
+    # a miss below 0.001 ns counts as met, as in tools/check_metrics.py (rounding of a borrowed latch slack)
+    if r["setup_ws_ns"] < -0.001: problems.append(f"{name}: setup {r['setup_ws_ns']:.3f} ns")
+    if r["hold_ws_ns"] < -0.001: problems.append(f"{name}: hold {r['hold_ws_ns']:.3f} ns")
     if unmatched: problems.append(f"{name}: {unmatched} unmatched SPEF entries")
 if len(corners) != 9 and not problems:
     problems.append(f"{len(corners)} of 9 corners")
