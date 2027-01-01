@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.40, last updated 2026-12-31.** The full history is in "Version history" at the end.
+**Version 6.41, last updated 2027-01-01.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -385,10 +385,23 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     buffers.
   - On the worst family the skew from launch to capture grew from +0.27 ns after CTS to +0.55 ns after global
     routing and +1.03 ns after detailed routing (tt). The identical other bank ended at +0.48 ns and met hold.
-  - The layout kept LibreLane's clock NDR (the global router dropped it on one row clock, `GRT-0273`) and did not
-    fix its gates. The remedies of 5.1 (`CTS_APPLY_NDR: none`) and 9.2 (gates fixed at the centre of their sinks)
-    were not tried, nor a larger margin after CTS; whether they close such a case is not known. Each attempt took
-    7 to 8 h.
+  - The layout kept LibreLane's clock NDR and did not fix its gates. The global router dropped the NDR on six
+    row clocks (`GRT-0273`: one in the global routing, five in the two repairs after it). Each attempt took 7 to
+    8 h.
+  - **The flow-side remedies were tried on it on 2027-01-01**, one run each. Every run resumed at CTS from the
+    failed run's own placement, so netlist and placement are the failed run's (a short control reproduced its
+    clock tree: the layout after the repair after CTS was byte-identical). The runs routed with 4 threads where
+    the failed run had 8.
+    - `CTS_APPLY_NDR: none` with the gates fixed before CTS (5.1, 9.2): no `GRT-0273`; the hold repair after
+      global routing no longer stalled (10 156 hold buffers and no `RSZ-0064`, against 152 and a stall);
+      detailed routing converged in 14 iterations instead of 43; the run took 163 min from CTS instead of 455.
+      Hold still failed, by 0.089 ns at `max_ff`, with 20 violations instead of 454.
+    - the same with `clock_tree_synthesis -no_insertion_delay`, that is, without latency balancing (see the
+      delay-buffer item below): **accepted**, with hold at +0.078 ns over nine corners, no delay buffer where the
+      run above has 289 and the failed run 323, 273 598 cells against 276 399, in 141 min.
+    - Read this with the spread of the failed run's own three attempts (−0.08 to −0.52 ns): a pass by 0.08 ns
+      is weak evidence for the last step alone. The faster, unstalled routing of both runs is the solid part. A
+      full control, the failed configuration resumed the same way, was running when this was written.
   - **Three changes in the RTL each gave an accepted layout** (later designs of the same family, checked on
     2026-12-31; one layout each, and none is a clean test of one change):
     - six `dlygate4sd3_1` per bit on the two kinds of failing paths (128 chains, 768 cells, behind the synthesis
@@ -495,6 +508,18 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
     counts. Of two designs with identical outputs, the one with two levels of gates (15 on the root, 666 behind
     them) has 85 delay buffers where the one with three levels has 254, and 0.28 µW of its 0.44 µW saving in the
     gated clock trees is delay buffers.
+  - **Without latency balancing the result depends on the design** (`-no_insertion_delay`, long runs of
+    2026-12-31 and 2027-01-01):
+    - adder-tree core, with `-dont_use_dummy_load` as well: accepted at the first attempt like its baseline,
+      0.543 to 0.450 µW before the correction (−17 %) and 0.3736 to 0.3606 µW measured (−3.5 %), hold +0.115
+      against +0.118 ns, still no hold buffer. `-dont_use_dummy_load` alone: 0.537 µW before the correction and
+      0.3675 µW measured (−1.6 %), with 440 fewer cells;
+    - latch core: **hold failed by 2.1 to 3.1 ns in all seven attempts at 30 %** (margins 0.2 to 0.5 ns, with
+      and without `-dont_use_dummy_load`), each time with the clock-net warning of `tools/check_clock_nets.py`
+      before detailed routing. Its baseline fails that way once, by 2.9 ns, and passes at the 0.4 ns margin
+      (5.3). At 20 % the variant met hold (+0.162 ns at the 0.3 ns margin);
+    - the large decoder with three levels of gates above: accepted where the run with balancing failed hold.
+    So the switch is an option to try on a flip-flop design with many gated trees, not a default.
   - **A smaller root buffer shrinks them too, without a changed script** (`CTS_ROOT_BUFFER`, 5.1): CTS takes the
     root buffer for its delay buffers. In the trial of 2026-11-22 on the adder-tree core, 3 `clkbuf_16` delay
     buffers at 0.081 µW became 13 `clkbuf_4` at 0.033 µW, and the buffers of the tree fell from 0.148 to
@@ -642,6 +667,12 @@ flow's template (`tools/reference_flow/config.template.yaml`) is an example, wit
 | `CTS_ROOT_BUFFER` | the PDK's `sky130_fd_sc_hd__clkbuf_16` (kept; `clkbuf_4` measured on 2026-11-22, not a rule) | OpenROAD `dcf3613`'s CTS uses this cell far beyond the root: at the root of every clock net (the port and each clock-gate output, `clkbuf_0_*`), for the last tree level above the leaf buffers (`clkbuf_<level>_<n>__f_*`), for the register sub-trees (`clkbuf_regs_*`) and for the delay buffers that balance latencies (`delaybuf_*`). On the reference adder-tree core (155 clock gates, remedy A) that made 523 `clkbuf_16` beside 393 `clkbuf_8`. With `clkbuf_4` on the same netlist: power −6.7 % (0.374 → 0.348 µW; the clock part after the root-clock correction −32 %, logic and flip-flops unchanged) and cell area −1.8 %. The cost is hold. Clock latencies rose by a fifth (mean 2.18 → 2.64 ns at `max_tt`), and the worst gated clock's hold skew from 0.93 to 1.80 ns. The first attempt failed hold after routing by 42 ps at tt and ff (7 endpoints in one gated clock); the 0.2 ns retry passed with 35 hold buffers, so hardening took 239 instead of 103 min. On the latch core (2026-12-31) it needed the same three hold attempts as the baseline and cut the measured power by 4.9 % and the power before the root-clock correction by half (section 3, the delay-buffer item). Fine-grained clock gating multiplies these buffers: a decoder with one clock gate per neuron (6–8 flip-flops each) had 3 828 `clkbuf_16` among 4 221 clock buffers, 0.58 µW in the per-neuron clock trees, and 9.1 % more power than with one gate per group (one session). State the root buffer if you change it. |
 | `PL_RESIZER_SETUP_SLACK_MARGIN`, `GRT_RESIZER_SETUP_SLACK_MARGIN` | 0 for latch memories timed without waivers (defaults 0.05 and 0.025 ns) | Latches borrow time and report a setup slack of exactly 0; with a positive margin every weight latch is a "violation" that no move can improve, and `repair_timing` looped 80 000 times in an hour without changing anything. Sign-off still requires slack ≥ 0. |
 | utilisation / density | density = utilisation + 10 %, at most 95 % | This equals the flow's default (utilisation + 5 × cell padding + 10, with padding 0 on sky130); with a cell padding of 2 (the setting of SRAM22 floorplans until 2026-12-30, 5.5) the default would be +20. A large ROM core closed at 20 % and not at 30 %; the same netlist at 30 % and 20 % differed by 7 % in power. Large tables of constants in the logic that are read every cycle (time-multiplexed weights: 18 432 and 32 768 8-bit constants feeding 16 multiply-add units) are harder still. The repair after placement added about 10 000 and 17 000 buffers, and legalisation failed (`DPL-0036`) at 30 % for the smaller table and at 50 and 40 % for the larger. The smaller closed at 25 % with a wider legalisation range (`PL_MAX_DISPLACEMENT_X: 1000`, `PL_MAX_DISPLACEMENT_Y: 400`; defaults 500 and 100; both changed at once) and kept 6 299 slew violations at nominal tt (62 with the weights in SRAM22). The larger passed placement at 30 % but did not route (61 515 violations after 7 iterations; sparser not tried). The tables also cost energy: 25.0 of 32.8 pJ per multiply-add, against 3.8 of 11.1 pJ for SRAM22 reads of the same weights. Small logic cores route at 60 %; latch and register-file cores only at 20–30 % (seven 60 % attempts were hopeless after 7 h). LibreLane can need a lower utilisation than OpenLane 2 (1.1). |
+
+**A latch design can miss setup by rounding.** Where a latch borrows time its setup slack is exactly 0, and OpenSTA
+can print −1.6e-6 ns (1.6 fs) for it. LibreLane counts that as one setup violation, and `harden_ladder.sh` and
+`check_metrics.py` reject the run: one layout of the latch core with hold met at all nine corners was rejected for
+it, and the ladder stopped there as for any setup-only failure (5.3). Look at the size of a setup miss before you
+believe it.
 
 **5.2 Accept a run only when all of these hold:**
 - the detailed router's DRC count is 0;
@@ -1656,3 +1687,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.38 | 2026-12-30 | `tools/flow_added_power.py` follows the clock by connectivity (`--netlist`, `--clock`) and splits it into root and gated; its total equals OpenSTA's clock group on seven stored runs. Corrected figures for the reference layouts: the delay buffers are nearly all on the root clock, two clock repeaters named `wire*` draw 10 % on the latch core, and what remains after the root-clock correction (3) |
 | 6.39 | 2026-12-31 | from the inbox, each number checked against the layouts' own result files: low-power lessons of 25 layouts of one decoder family. CTS delay buffers are a median 59 % of the power before the root-clock correction and 0.7 to 11.9 % after it, and levels of clock gates multiply them; RTL changes that closed the hold failure of the decoder with many small gates, which has three levels of gates, not two; operand isolation, gating by phase, shared decoders, design choices that paid (3); a search over synthesis recipes, cell growth (4); RTL delay cells, latch rows (6.1); a pre-layout estimate, orders of magnitude (8.4, 8.5); more cases of the lost clock (9.2). `tools/flow_added_power.py --in-modules` counts the repair cells inside kept modules |
 | 6.40 | 2026-12-31 | measured: the smaller root buffer on the latch core (−4.9 % measured, −50 % before the root-clock correction, no extra hold attempt), and the root buffer and the two CTS switches together on the SRAM22 probe (−64 % before the correction) (3, 5.1) |
+| 6.41 | 2027-01-01 | measured: without CTS latency balancing the adder-tree core gains 3.5 %, the latch core fails hold by 2 to 3 ns at 30 %, and the large decoder with three levels of clock gates is accepted; the flow-side remedies on that decoder (no clock NDR, fixed gates) cut its run from 455 to 163 min and its hold failure from 0.50 to 0.09 ns (3); a setup miss of 1.6 fs on a latch design (5.1) |
