@@ -33,13 +33,21 @@
 # next margin (sky130 notes 5.3).
 # An attempt that fails on setup alone (routing clean, hold met, every other check passed) stops the ladder too: a
 # lower utilisation rarely repairs a path that is too long (sky130 notes 5.3); the verdict names the worst corner and
-# its slack. SETUP_STEP_DOWN=1 tries the next utilisation instead. Any other failure, setup together with something
+# its slack. A miss below SETUP_STEP_PCT percent of the clock period gets one sparser attempt first, once per ladder.
+# SETUP_STEP_DOWN=1 always tries the next utilisation instead. Any other failure, setup together with something
 # else included, tries the next utilisation. Unclocked register or latch pins stop the ladder as well: no
 # utilisation gives a register its clock.
 # Existing runs with the ladder's tags (runs/u<U>, runs/u<U>_hold* beside the configuration) are never overwritten
 # unless OVERWRITE=1.
 # With LibreLane 3.1 or later, an attempt whose configuration sets RUN_ANTENNA_REPAIR: false and leaves
 # GRT_ANTENNA_REPAIR_ITERS above 0 gets a note after its verdict: 3.1 repairs antennas after global routing anyway.
+# With LibreLane 2 (the OpenLane 2 line: the ChipFoundry flow's 2.4.6, sky130 notes 12.1) two of its defects are
+# neutralised. Its default constraints (scripts/base.sdc) divide the timing derate by the integer 100, which applies no
+# derate at all: the steps without a constraints file of their own (PNR_SDC_FILE, SIGNOFF_SDC_FILE) get a copy that
+# divides by 100.0, as LibreLane 3 does (FALLBACK_SDC_FILE=<work dir>/base_derate.sdc), unless the configuration sets
+# FALLBACK_SDC_FILE itself. And it raises the errors that its checkers defer to the end of the flow (routing DRC, power
+# grid) before it writes the final views: such an attempt is judged from the metrics of its last STAPostPNR step, and
+# its verdict names those errors.
 # Environment (defaults in brackets):
 #   LIBRELANE [/media/hardware_design_tools/librelane]   PDK_ROOT [/media/pdk/sky130_8afc834]   PDK [sky130A]
 #   DENSITY_ADD [10]: PL_TARGET_DENSITY_PCT = utilisation + DENSITY_ADD, at most 95
@@ -47,6 +55,8 @@
 #   HOLD_MARGIN_STEP [0.1], HOLD_MARGIN_MAX [0.5]: the hold retries above, in ns (the first attempt at each utilisation
 #   uses the configuration's margin, LibreLane's default 0.1 if it sets none)
 #   SETUP_STEP_DOWN [0]: 1 steps down after a setup-only failure instead of stopping (the behaviour before 2026-12-30)
+#   SETUP_STEP_PCT [5]: a setup-only miss below this percentage of the clock period gets one sparser attempt (once
+#   per ladder) before the ladder stops; 0 stops at once (the behaviour of 2026-12-30)
 #   ALLOW_UNCLOCKED [0]: 1 accepts unclocked register/latch pins (their count still goes to stderr)
 #   PRE_CTS_TCL: an OpenROAD script run on the placed database before CTS (ODB=<file>, rewritten in place); the attempt
 #   then runs in two LibreLane calls on the same run directory (--to OpenROAD.DetailedPlacement, --from OpenROAD.CTS).
@@ -79,12 +89,16 @@ PDK_ROOT="${PDK_ROOT:-/media/pdk/sky130_8afc834}"; export PDK="${PDK:-sky130A}"
 LAST_STEP="${LAST_STEP:-OpenROAD.STAPostPNR}"
 THREADS="${JOBQ_THREADS:-4}"
 LL_VERSION=$(sed -nE 's/^version *= *"([^"]+)".*/\1/p' "$LIBRELANE/pyproject.toml" 2> /dev/null | head -n 1 || true)
-LL31=""
+ll_at_least() {    # <version>: the LibreLane in use is that version or newer (false when its version is unknown)
+  [[ -n "$LL_VERSION" && "$(printf '%s\n' "$1" "$LL_VERSION" | sort -V | head -n 1)" == "$1" ]]
+}
+# the version decision, made once: LL2 for the OpenLane 2 line (LibreLane 2.x), LL31 for 3.1 and later; 3.0 and a tree
+# without a version set neither
+LL2=""; LL31=""
 if [[ -z "$LL_VERSION" ]]; then
   echo "note: no LibreLane version in $LIBRELANE/pyproject.toml: treated as before 3.1 (DRT_THREADS)" >&2
-elif [[ "$(printf '%s\n' 3.1 "$LL_VERSION" | sort -V | head -n 1)" == 3.1 ]]; then
-  LL31=1
-fi
+elif ! ll_at_least 3.0; then LL2=1
+elif ll_at_least 3.1; then LL31=1; fi
 # LibreLane 3.1 renamed DRT_THREADS to OPENROAD_THREADS (the old name still works, with a deprecation warning) and
 # passes it to every OpenROAD step; 3.0 rejects the new name
 THREADS_VAR=DRT_THREADS; [[ -z "$LL31" ]] || THREADS_VAR=OPENROAD_THREADS
@@ -174,12 +188,27 @@ watchdog() {       # <run dir> <hold retry: non-empty> <console log of the attem
 check() {          # <run dir>: prints "pass" or the reason for rejecting the run
   python3 - "$1/final/metrics.json" "$1" <<'PY'
 import glob, json, os, re, sys
+problems, late = [], ""
+ordinal = lambda p: int(re.match(r"\d*", os.path.basename(p)).group() or -1)
+steps = glob.glob(os.path.join(sys.argv[2], "*-openroad-stapostpnr*"))
 try:
     m = json.load(open(sys.argv[1]))
 except (OSError, ValueError):
-    print("no final metrics (the flow stopped before sign-off)"); sys.exit()
-problems = []
-steps = glob.glob(os.path.join(sys.argv[2], "*-openroad-stapostpnr*"))
+    # LibreLane 2 raises the errors that its checkers defer to the end of the flow (routing DRC, power grid) before it
+    # writes the final views (LibreLane 3 writes them first): judge such a run from the metrics of its last STAPostPNR
+    # step and name the errors (sky130 notes 12.1)
+    states = [s for s in (os.path.join(p, "state_out.json") for p in steps) if os.path.isfile(s)]
+    if not states:
+        print("no final metrics (the flow stopped before sign-off)"); sys.exit()
+    m = json.load(open(max(states, key=lambda s: ordinal(os.path.dirname(s))))).get("metrics", {})
+    try:
+        errors = [line.strip()[:-len("- deferred")].strip() for line in open(os.path.join(sys.argv[2], "error.log"),
+                  errors="replace") if line.rstrip().endswith("- deferred")]
+    except OSError:
+        errors = []
+    late = ("no final views: LibreLane ended on deferred errors after sign-off: " + " ".join(errors) if errors else
+            "no final views after sign-off: LibreLane 2 writes none when it ends on deferred errors, see the attempt's log")
+    late = late.replace(";", ",")      # a note, not a failure of its own (the hold retry reads the verdict's ';')
 if not steps:
     problems.append("no STAPostPNR step (RUN_MCSTA off or LAST_STEP earlier): slacks are pre-placement values")
 def get(key):
@@ -200,7 +229,7 @@ if pdn: problems.append(f"{pdn} power-grid violations")
 # last STAPostPNR step (no line: none; no check_setup section: not known)
 counts = []
 if steps:
-    last = max(steps, key=lambda p: int(re.match(r"\d*", os.path.basename(p)).group() or -1))
+    last = max(steps, key=ordinal)
     for rpt in glob.glob(os.path.join(last, "*", "checks.rpt")):
         text = open(rpt, errors="replace").read()
         if re.search(r"^check_setup", text, re.M):
@@ -212,7 +241,8 @@ if max(counts, default=0) and os.environ.get("ALLOW_UNCLOCKED") == "1":
 elif max(counts, default=0):
     problems.append(f"{max(counts)} unclocked register/latch pins ({sum(map(bool, counts))} of {len(counts)} corners): "
                     "their paths are not timed (ALLOW_UNCLOCKED=1 if intended)")
-print("; ".join(problems) if problems else "pass")
+# a run without final views never passes; with other failures the note follows them
+print("; ".join(problems) + (f" ({late})" if late else "") if problems else late or "pass")
 PY
 }
 
@@ -246,8 +276,26 @@ if [[ "${OVERWRITE:-0}" != 1 ]]; then
     done
   done
 fi
+# LibreLane 2: default constraints that apply the timing derate (see the head of this file)
+SDC_FIX=()
+if [[ -n "$LL2" ]]; then
+  SDC_RE='(^|[^A-Za-z0-9_])(FALLBACK_SDC_FILE|BASE_SDC_FILE|SDC_FILE)([^A-Za-z0-9_]|$)'
+  if grep -qE "$SDC_RE" "$CFG" || grep -qE "$SDC_RE" <<< "${EXTRA_OVERRIDES:-}"; then
+    echo "note: the configuration sets FALLBACK_SDC_FILE itself (LibreLane 2's own base.sdc applies no timing derate)" >&2
+  else
+    BASE_SDC="$LIBRELANE/librelane/scripts/base.sdc"
+    n=$(grep -cE 'TIME_DERATING_CONSTRAINT\) / 100\]' "$BASE_SDC" || true)
+    if [[ "$n" == 2 ]]; then
+      { echo "# $BASE_SDC with the timing derate divided by 100.0 instead of the integer 100 (harden_ladder.sh)"
+        sed -E 's#(TIME_DERATING_CONSTRAINT\) / 100)\]#\1.0]#' "$BASE_SDC"; } > "$WORK/base_derate.sdc"
+      SDC_FIX=(--override-config "FALLBACK_SDC_FILE=$WORK/base_derate.sdc")
+    elif [[ "$n" != 0 ]] || ! grep -q 'TIME_DERATING_CONSTRAINT) / 100\.0\]' "$BASE_SDC"; then
+      echo "cannot find the two timing-derate lines of $BASE_SDC"; exit 2
+    fi
+  fi
+fi
 ATTEMPTS="$WORK/ladder_attempts.tsv"; : > "$ATTEMPTS"
-CRASHED=""; HOLDSTOP=""; SETUPSTOP=""; UNCLOCKEDSTOP=""
+CRASHED=""; HOLDSTOP=""; SETUPSTOP=""; SETUPTRIED=""; UNCLOCKEDSTOP=""
 rm -f "$WORK/runs/accepted"
 ACCEPTED=""
 for U in $UTILS; do
@@ -257,7 +305,7 @@ for U in $UTILS; do
     TAG="u$U${MARGIN:+_hold$MARGIN}"; LOG="$WORK/logs/librelane_$TAG.log"; T0=$(date +%s)
     echo "==== utilisation $U %, density $DENS %${MARGIN:+, hold margin $MARGIN ns}, run $TAG  ($(date '+%F %H:%M'))"
     OVR=(--override-config "FP_CORE_UTIL=$U" --override-config "PL_TARGET_DENSITY_PCT=$DENS"
-         --override-config "$THREADS_VAR=$THREADS")
+         --override-config "$THREADS_VAR=$THREADS" ${SDC_FIX[@]+"${SDC_FIX[@]}"})
     for o in ${EXTRA_OVERRIDES:-}; do
       [[ -n "$MARGIN" && "$o" == PL_RESIZER_HOLD_SLACK_MARGIN=* ]] || OVR+=(--override-config "$o")
     done
@@ -301,9 +349,22 @@ for U in $UTILS; do
         # no utilisation gives a register its clock: constrain the clock or fix the design
         VERDICT="$VERDICT, ladder stopped"; UNCLOCKEDSTOP=$U
       elif [[ "$VERDICT" == "setup slack -"* && "$VERDICT" != *";"* && "${SETUP_STEP_DOWN:-0}" != 1 ]]; then
-        # setup alone failed: a sparser layout rarely shortens a path that is too long (sky130 notes 5.3)
-        VERDICT="$VERDICT, nothing else failed: a lower utilisation rarely repairs a path that is too long,"
-        VERDICT+=" fix the design or the clock period (sky130 notes 5.3), ladder stopped"; SETUPSTOP=$U
+        # setup alone failed. A sparser layout shortened the longest path by 1 to 6 % in five pairs of layouts and did
+        # not repair a miss of 8 % (sky130 notes 5.3): one sparser attempt for a miss below SETUP_STEP_PCT percent of
+        # the clock period, once per ladder; a larger miss, or a second one, stops the ladder
+        MISS=$(python3 - "$RUN/resolved.json" "$VERDICT" <<'PY' 2> /dev/null || true
+import json, re, sys
+period = float(json.load(open(sys.argv[1]))["CLOCK_PERIOD"])
+print(f"{100 * -float(re.match(r'setup slack (-[0-9.]+) ns', sys.argv[2]).group(1)) / period:.1f}")
+PY
+)
+        if [[ -n "$MISS" && -z "$SETUPTRIED" ]] && python3 -c "import sys; sys.exit(not float('$MISS') < float('${SETUP_STEP_PCT:-5}'))"; then
+          VERDICT="$VERDICT, nothing else failed: $MISS % of the clock period, one sparser layout is tried (sky130 notes 5.3)"
+          SETUPTRIED=$U
+        else
+          VERDICT="$VERDICT, nothing else failed${MISS:+ ($MISS % of the clock period)}: a lower utilisation rarely repairs a path"
+          VERDICT+=" that is too long, fix the design or the clock period (sky130 notes 5.3), ladder stopped"; SETUPSTOP=$U
+        fi
       fi
       if [[ "$VERDICT" == pass && -n "${SIGNOFF_CMD:-}" ]]; then
         SO=0; $SIGNOFF_CMD "$RUN" > "$WORK/logs/signoff_$TAG.log" 2>&1 || SO=$?

@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.44, last updated 2027-01-01.** The full history is in "Version history" at the end.
+**Version 6.45, last updated 2027-01-01.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -22,7 +22,8 @@ tools for sky130:
 A project may harden and measure with either. Say which flow a number comes from, keep one flow within one
 comparison, and do not mix the two in one run. A layout that goes to a shuttle is made with the ChipFoundry flow.
 Neither flow gives the lower power for every design (12.1 has a measured pair), and good features of one are to be
-brought to the other where the tools allow it.
+brought to the other where the tools allow it. `tools/harden_ladder.sh` and the validation flow run both: give
+`LIBRELANE` and `PDK_ROOT` of the flow you chose (12.1).
 
 **Measurement or tapeout: which rules apply.** The rules here are of two kinds.
 - **Correctness of the number** (always required): the layout must be legal and meet setup and hold at the sign-off
@@ -796,7 +797,9 @@ hand ran 2.8 days before anyone noticed.
   and 31 %; 2027-01-01, one layout per point), the sparser layout had the shorter longest register-to-register
   path at ss each time, by 1.3 to 6.4 %. The same core with all options missed setup at a 40 ns clock by 3.34,
   2.45 and 3.65 ns at 50, 40 and 30 %: a miss of 8 % of the period was not repaired, and not monotonic. So a step
-  down can close a miss of a few percent of the period, and not more. Since 2026-12-30 (owner's decision)
+  down can close a miss of a few percent of the period, and not more. Since 2027-01-01 (owner's decision) the
+  ladder therefore tries one sparser layout when the setup-only miss is below 5 % of the clock period
+  (`SETUP_STEP_PCT`), once per ladder, and stops on a larger or a second miss. Since 2026-12-30 (owner's decision)
   `harden_ladder.sh` stops when setup is the only failure of an attempt, and its verdict names the worst corner
   and slack (`SETUP_STEP_DOWN=1` gives the earlier stepping down). Setup together with another failure still steps
   down, and so does a setup failure that only an own sign-off reports. A period the design cannot reach also costs time before routing: the
@@ -1553,6 +1556,25 @@ How to use it:
   - **Magic's rule check of the wrapper does not see macros given through `EXTRA_LEFS`** (the template's way):
     with `MAGIC_DRC_USE_GDS: false` it prints "Cell ... couldn't be read" and its "0 items" say nothing about
     the macro.
+- **The maintained tools run this flow since 2027-01-01.** `LIBRELANE=/media/hardware_design_tools/librelane-cf-CI2511
+  PDK_ROOT=/media/pdk/sky130_3e0e31d` with `tools/harden_ladder.sh` or `validation/flow/validate.sh`.
+  - `tools/librelane2_config.py` translates a LibreLane 3 configuration: it renames `PDN_*` to `FP_PDN_*`,
+    `DECAP_CELLS`, `GRT_ANTENNA_REPAIR_ITERS` and others, leaves out `DRT_ANTENNA_REPAIR_ITERS: 0` and
+    `CTS_APPLY_NDR: none` (2.4.6 has neither the repair nor a clock routing rule), and refuses what it cannot map.
+  - The ladder gives steps without their own constraints a copy of `base.sdc` with the derate computed correctly,
+    and judges a run that ended on deferred errors from its sign-off metrics. Acceptance is the ladder's own
+    check at all nine corners, as on the experimental flow.
+  - Sign-off and power use the OpenSTA of the experimental flow on both (2.4.6's OpenSTA 2.6.0 is the one of 1.1
+    that loses parasitics of escaped names). The excluded-cell sets are equal on both flows (145 in synthesis,
+    59 in place and route). `PL_TIME_DRIVEN` is on by default in 2.4.6; on the probe it changed nothing.
+  - **The SRAM22 probe with equal settings in both flows:** 2.4365 µW in the ChipFoundry flow against 2.4417 µW
+    (dynamic −5 %), and 6.19 against 11.77 µW before the root-clock correction. Its clock tree has no delay
+    buffer and 3 root buffers instead of 6. That is the tool: the experimental flow with no clock routing rule
+    and 2.4.6's sink clustering still built 6 root and 3 delay buffers. It has half the repair buffers, and its
+    repair sizes up the flip-flops that drive ports (cell area +13 %, 2 slew violations instead of 37). The two
+    larger reference designs were in the queue when this was written.
+  - What cannot be made equal: the clock routing rule (3.0.16 applies `half` unless told `none`, 2.4.6 has none),
+    2.4.6's fixed sink clustering, 3.0.16's setup buffering and buffer removal, pin sizes, and the tools.
 - **The `cf` command-line tools** (`/media/hardware_design_tools/chipfoundry-cli-2.8.0/bin/cf`, and `ipm` beside
   it) are installed as the shuttle's instructions ask, and nothing more: only `--version` and `--help` were run
   on the reference installation. Read this before the first use:
@@ -1751,3 +1773,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.42 | 2027-01-01 | corrections to 6.41: the latch core's failures without latency balancing are the detoured clock net of 5.3, traced to the same branch as in the baseline's failing attempt; what the two runs on the large decoder show waits for its control (3). The clock-net checker on 17 later attempts: all 8 failures above 2 ns warned, 2 of 5 small failures, 1 false alarm in 4 passes (5.3) |
 | 6.43 | 2027-01-01 | owner's decision: a setup or hold miss below 0.001 ns counts as met in `harden_ladder.sh`, `check_metrics.py` and the validation's sign-off (5.1) |
 | 6.44 | 2027-01-01 | owner's decision: two supported flows, the experimental flow (section 1) and the ChipFoundry flow (12.1), and a project may choose (header, 12.1). From the inbox, checked: the power path on layouts of the ChipFoundry flow works, and one core in both flows (12.1); a sparser layout shortens the longest path by 1 to 6 % (5.3) |
+| 6.45 | 2027-01-01 | the maintained tools run the ChipFoundry flow: `tools/librelane2_config.py`, derate-correct default constraints and a verdict after deferred errors in `harden_ladder.sh`; the SRAM22 probe with equal settings in both flows (12.1). Owner's decision: the ladder tries one sparser layout when a setup-only miss is below 5 % of the clock period (5.3) |

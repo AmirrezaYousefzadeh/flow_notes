@@ -20,6 +20,8 @@ commit, source of every file and every change) and `design.sh` (the contract of 
 the hardening ladder, a 9-corner own sign-off, bit-exact gate-level simulation, OpenSTA per-pin power with the
 corrections; ORFS at TT for ASAP7.
 
+**ChipFoundry flow:** `LIBRELANE=/media/hardware_design_tools/librelane-cf-CI2511 PDK_ROOT=/media/pdk/sky130_3e0e31d flow/validate.sh <label> <design>`; sign-off and power use the default LibreLane's OpenSTA (`STA_LIBRELANE`); `CONFIG_ONLY=1 flow/sky130_harden.sh` checks a design's settings without running the flow. No set of this flow is stored yet.
+
 **Run:** `flow/validate.sh <label>` (one job per design in the job queue, `jobq` on the reference installation; work in `work_<label>/`, not in git), then
 `flow/compare.py work_<label> results/<stored set>`; store an accepted set with `--store` into `results/<set>/`.
 Budget, with 4 threads per design: the SRAM22 design a few minutes, the ASAP7 core about 15 min, the latch core 40 to

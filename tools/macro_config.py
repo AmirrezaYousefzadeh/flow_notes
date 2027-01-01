@@ -16,6 +16,9 @@ in orientation N, with their signal pins on the bottom edge (all 83 of sram22_20
   --floorplan top: the macros stand in one row along the top of the core, and the standard cells fill a strip below
     them, as wide as the row and at least --min-strip µm high (default 150), so that the pins face the cells.
     Hardened with one macro only (sky130 notes 5.5); several macros make a wider row.
+The variables get their LibreLane 3 names (PDN_*). For LibreLane 2 (the ChipFoundry flow, sky130 notes 12.1) run
+librelane2_config.py on the configuration afterwards: it renames them (FP_PDN_*) and puts the LibreLane 2 variant of the
+power-grid script in place (reference_flow/pdn_cfg_sram22_librelane2.tcl).
 """
 import argparse
 import math

@@ -2,6 +2,8 @@
 # Measure a hardened sky130 validation design (sky130 notes 7 and 8): SDF-annotated Icarus gate-level simulation of the
 # design's testbench (typical corner), compared bit for bit with the RTL's golden output, activity streamed through a
 # FIFO into the toggle counter, per-pin OpenSTA power, the SRAM22 state correction and the root-clock correction.
+# Cell models and liberties of the layout's PDK (PDK_ROOT); OpenSTA of env.sh's sta_librelane, which on the ChipFoundry
+# flow (LibreLane 2) is the default LibreLane's (sky130 notes 12.1).
 # Usage: sky130_measure.sh <design dir> <run dir> <out dir>
 # Writes <out dir>/measure.json; exit status 0 when every check passed.
 set -euo pipefail
@@ -71,7 +73,7 @@ sta_run() {   # <out dir> [env assignments]
   local out="$1"; shift
   mkdir -p "$out"
   ( [[ $# -eq 0 ]] || export "$@"; export OUT="$out" ACT_TCL="$OUT/activity.tcl"
-    in_librelane sta -no_splash -exit "$TOOLS/power_sta.tcl" ) > "$out/sta.log" 2>&1 || { tail -n 20 "$out/sta.log"; exit 1; }
+    in_sta sta -no_splash -exit "$TOOLS/power_sta.tcl" ) > "$out/sta.log" 2>&1 || { tail -n 20 "$out/sta.log"; exit 1; }
   local unmatched boxes
   unmatched=$(grep -c "spef.* not found" "$out/sta.log" || true)
   boxes=$(grep "Creating black box" "$out/sta.log" | grep -vE "tapvpwrvgnd|__fill_|__decap_|__diode_" || true)

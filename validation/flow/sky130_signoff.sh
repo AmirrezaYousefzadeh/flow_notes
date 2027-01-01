@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Own sign-off of a routed LibreLane run at all 9 corners (sky130 notes 6.2): {tt, ss, ff} liberties x {nom, min, max}
 # parasitics, with the run's final netlist, SPEF and SDC (OpenSTA 2.7 reads the escaped SPEF names itself). Setup and
-# hold must be met at every corner, and no SPEF entry may go unmatched.
+# hold must be met at every corner, and no SPEF entry may go unmatched. The OpenSTA is env.sh's sta_librelane: on the
+# ChipFoundry flow (LibreLane 2) the one of the default LibreLane, with the liberties of the layout's PDK.
 # Usage: sky130_signoff.sh <run dir>          (DESIGN_DIR: the design; harden_ladder.sh calls it as SIGNOFF_CMD)
 # Writes <run dir>/signoff/signoff.json. Exit status: 0 when every corner passes, 3 when hold alone fails
 # (harden_ladder.sh then hardens the same utilisation with a larger hold margin), 1 otherwise.
@@ -15,7 +16,7 @@ export TOP NETLIST="$RUN/final/nl/$TOP.nl.v" SDC="$(ls "$RUN"/final/sdc/*.sdc | 
 export LIBDIR="$PDK_ROOT/$PDK/libs.ref/sky130_fd_sc_hd/lib" MACRO_LIBS=""
 [[ -z "${MACRO_INSTANCES:-}" ]] || MACRO_LIBS="$SRAM22/$MACRO_CELL/$MACRO_CELL"
 export SPEFDIR="$RUN/final/spef" HOLD_TCL="$TOOLS/hold_sta.tcl"
-in_librelane bash -c '
+in_sta bash -c '
   for corner in tt_025C_1v80 ss_100C_1v60 ff_n40C_1v95; do
     for rc in nom min max; do
       libs="$LIBDIR/sky130_fd_sc_hd__$corner.lib"

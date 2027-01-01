@@ -4,7 +4,8 @@
 # Usage: validate.sh <label> [design ...]       (default: every design in ../designs)
 #   Work directories: ../work_<label>/<design> (not in git). Tool versions: the defaults, or LIBRELANE, PDK_ROOT,
 #   OSSCAD, ORFS from the environment (they are passed to the jobs), as are the synthesis settings SYNTH_STRATEGY,
-#   SYNTH_MUL_BOOTH and SYNTH_ARITH_TREE (sky130_harden.sh).
+#   SYNTH_MUL_BOOTH and SYNTH_ARITH_TREE (sky130_harden.sh) and STA_LIBRELANE (env.sh). The ChipFoundry flow:
+#   LIBRELANE=/media/hardware_design_tools/librelane-cf-CI2511 PDK_ROOT=/media/pdk/sky130_3e0e31d validate.sh <label> ...
 # When the jobs are done: compare.py ../work_<label> ../results/<stored set>; store a new set with compare.py --store.
 set -euo pipefail
 [[ $# -ge 1 ]] || { sed -n '3p' "$0"; exit 2; }
@@ -15,7 +16,7 @@ DESIGNS=("$@")
 WORK="$(cd "$FLOW/.." && pwd)/work_$LABEL"
 mkdir -p "$WORK"
 ENVS=""
-for v in LIBRELANE PDK_ROOT PDK OSSCAD ORFS SRAM22 SYNTH_STRATEGY SYNTH_MUL_BOOTH SYNTH_ARITH_TREE; do
+for v in LIBRELANE PDK_ROOT PDK OSSCAD ORFS SRAM22 SYNTH_STRATEGY SYNTH_MUL_BOOTH SYNTH_ARITH_TREE STA_LIBRELANE; do
   [[ -z "${!v:-}" ]] || ENVS+="$v=$(printf '%q' "${!v}") "      # quoted: "DELAY 4" has a blank
 done
 for d in "${DESIGNS[@]}"; do
