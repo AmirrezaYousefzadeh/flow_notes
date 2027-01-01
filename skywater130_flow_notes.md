@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.41, last updated 2027-01-01.** The full history is in "Version history" at the end.
+**Version 6.42, last updated 2027-01-01.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -400,8 +400,10 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
       delay-buffer item below): **accepted**, with hold at +0.078 ns over nine corners, no delay buffer where the
       run above has 289 and the failed run 323, 273 598 cells against 276 399, in 141 min.
     - Read this with the spread of the failed run's own three attempts (−0.08 to −0.52 ns): a pass by 0.08 ns
-      is weak evidence for the last step alone. The faster, unstalled routing of both runs is the solid part. A
-      full control, the failed configuration resumed the same way, was running when this was written.
+      is weak evidence for the last step alone. Both runs routed faster and without the stall, but they also
+      differ from the failed run in the resume and in the thread count: what the remedies did is known only
+      with the full control (the failed configuration resumed the same way), which was running when this was
+      written.
   - **Three changes in the RTL each gave an accepted layout** (later designs of the same family, checked on
     2026-12-31; one layout each, and none is a clean test of one change):
     - six `dlygate4sd3_1` per bit on the two kinds of failing paths (128 chains, 768 cells, behind the synthesis
@@ -516,8 +518,11 @@ sessions in one queue job, declare the memory of all their Icarus compilations t
       0.3675 µW measured (−1.6 %), with 440 fewer cells;
     - latch core: **hold failed by 2.1 to 3.1 ns in all seven attempts at 30 %** (margins 0.2 to 0.5 ns, with
       and without `-dont_use_dummy_load`), each time with the clock-net warning of `tools/check_clock_nets.py`
-      before detailed routing. Its baseline fails that way once, by 2.9 ns, and passes at the 0.4 ns margin
-      (5.3). At 20 % the variant met hold (+0.162 ns at the 0.3 ns margin);
+      before detailed routing. The cause is the detoured clock net of 5.3, not a new one: the worst paths are
+      captured behind the same branch of one gated clock tree as in the baseline's failing first attempt (a
+      repeater output with a 1.3 ns slew and 1.6 ns of wire delay behind it). The baseline escapes it at the
+      0.4 ns margin; without balancing no attempt at 30 % did. Whether that is the switch or chance, seven
+      attempts do not tell. At 20 % the variant met hold (+0.162 ns at the 0.3 ns margin);
     - the large decoder with three levels of gates above: accepted where the run with balancing failed hold.
     So the switch is an option to try on a flip-flop design with many gated trees, not a default.
   - **A smaller root buffer shrinks them too, without a changed script** (`CTS_ROOT_BUFFER`, 5.1): CTS takes the
@@ -746,6 +751,11 @@ hand ran 2.8 days before anyone noticed.
     the limits at every timing check after CTS; it flagged this net after global routing (1.4 ns and 0.36 pF at tt),
     before detailed routing, 70 min before the attempt ended. All three global routings ended with `GRT-0115` (congestion), at about three times
     the overflow of the routing without remedy A (11 755 against 3 735).
+  - **What the checker's warning is worth** (its thresholds are fitted; 17 later attempts, 2027-01-01: 15 of the
+    latch core in four settings and 2 of the large decoder of section 3): it warned before detailed routing on
+    all 8 attempts that then failed hold by more than 2 ns, on 2 of the 5 that failed by less than 0.3 ns, and on
+    1 of the 4 that passed (a pass by 0.08 ns). It finds the detours of this item; within about 0.3 ns of zero
+    its warning says nothing.
 - **When the hold repair after global routing logs `RSZ-0064`** ("Unable to repair all hold checks within margin"),
   read which endpoint it stalled on: a larger margin will not help that endpoint.
   - On the decoder with three levels of clock gates (section 3) it found 9 535, 13 818 and 19 823 endpoints below its
@@ -1688,3 +1698,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.39 | 2026-12-31 | from the inbox, each number checked against the layouts' own result files: low-power lessons of 25 layouts of one decoder family. CTS delay buffers are a median 59 % of the power before the root-clock correction and 0.7 to 11.9 % after it, and levels of clock gates multiply them; RTL changes that closed the hold failure of the decoder with many small gates, which has three levels of gates, not two; operand isolation, gating by phase, shared decoders, design choices that paid (3); a search over synthesis recipes, cell growth (4); RTL delay cells, latch rows (6.1); a pre-layout estimate, orders of magnitude (8.4, 8.5); more cases of the lost clock (9.2). `tools/flow_added_power.py --in-modules` counts the repair cells inside kept modules |
 | 6.40 | 2026-12-31 | measured: the smaller root buffer on the latch core (−4.9 % measured, −50 % before the root-clock correction, no extra hold attempt), and the root buffer and the two CTS switches together on the SRAM22 probe (−64 % before the correction) (3, 5.1) |
 | 6.41 | 2027-01-01 | measured: without CTS latency balancing the adder-tree core gains 3.5 %, the latch core fails hold by 2 to 3 ns at 30 %, and the large decoder with three levels of clock gates is accepted; the flow-side remedies on that decoder (no clock NDR, fixed gates) cut its run from 455 to 163 min and its hold failure from 0.50 to 0.09 ns (3); a setup miss of 1.6 fs on a latch design (5.1) |
+| 6.42 | 2027-01-01 | corrections to 6.41: the latch core's failures without latency balancing are the detoured clock net of 5.3, traced to the same branch as in the baseline's failing attempt; what the two runs on the large decoder show waits for its control (3). The clock-net checker on 17 later attempts: all 8 failures above 2 ns warned, 2 of 5 small failures, 1 false alarm in 4 passes (5.3) |
