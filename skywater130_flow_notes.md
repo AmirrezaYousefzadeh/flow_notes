@@ -1,6 +1,6 @@
 # SkyWater 130 nm flow notes: synthesis, hardening, gate-level simulation and power
 
-**Version 6.43, last updated 2027-01-01.** The full history is in "Version history" at the end.
+**Version 6.44, last updated 2027-01-01.** The full history is in "Version history" at the end.
 
 Read this before you synthesise, harden or measure anything on sky130. It is written for engineers and AI agents.
 Everything here was learned the hard way, in several research designs measured on the reference installation:
@@ -11,6 +11,18 @@ this folder.
 
 These notes are for **measuring** power, energy, area and timing. They do not describe a tapeout flow; section 12
 lists the separate tapeout tool set of the reference installation and what a tapeout needs beyond it.
+
+**Two flows, and you may choose** (owner's decision, 2027-01-01). The reference installation supports two sets of
+tools for sky130:
+- **the experimental flow:** the current tools of section 1 (LibreLane 3.0.16). Most rules of these notes were
+  established on it. Older parts of the notes call it the measurement set or the measurement defaults;
+- **the ChipFoundry flow:** the versions that a ChipFoundry shuttle pins (LibreLane 2.4.6; section 12.1, where it
+  is also called the tapeout set). It is the established flow for a tapeout.
+
+A project may harden and measure with either. Say which flow a number comes from, keep one flow within one
+comparison, and do not mix the two in one run. A layout that goes to a shuttle is made with the ChipFoundry flow.
+Neither flow gives the lower power for every design (12.1 has a measured pair), and good features of one are to be
+brought to the other where the tools allow it.
 
 **Measurement or tapeout: which rules apply.** The rules here are of two kinds.
 - **Correctness of the number** (always required): the layout must be legal and meet setup and hold at the sign-off
@@ -779,7 +791,12 @@ hand ran 2.8 days before anyone noticed.
   lines from synthesis.
 - **A setup failure is not a routing failure either.** A lower utilisation rarely repairs a path that is too long
   at ss: a core with clean routing and hold met at all 9 corners failed setup by 4.2 ns at ss, and the next
-  attempt at 20 % could not help (the cause was in the RTL, section 3). Since 2026-12-30 (owner's decision)
+  attempt at 20 % could not help (the cause was in the RTL, section 3). **It is not without effect, though:** in
+  five pairs of layouts of one 32-bit RISC-V core with the same settings at two utilisations (50 and 40 %, or 40
+  and 31 %; 2027-01-01, one layout per point), the sparser layout had the shorter longest register-to-register
+  path at ss each time, by 1.3 to 6.4 %. The same core with all options missed setup at a 40 ns clock by 3.34,
+  2.45 and 3.65 ns at 50, 40 and 30 %: a miss of 8 % of the period was not repaired, and not monotonic. So a step
+  down can close a miss of a few percent of the period, and not more. Since 2026-12-30 (owner's decision)
   `harden_ladder.sh` stops when setup is the only failure of an attempt, and its verdict names the worst corner
   and slack (`SETUP_STEP_DOWN=1` gives the earlier stepping down). Setup together with another failure still steps
   down, and so does a setup failure that only an own sign-off reports. A period the design cannot reach also costs time before routing: the
@@ -1441,13 +1458,45 @@ tools is listed in 12.2, and most of it is not verified here.
 **12.1 The tapeout tool set (smoke-tested, not validated).** It holds the versions that a ChipFoundry shuttle template
 and the shuttle's precheck pin. The two sets are separate: nothing in the tapeout set is a default, the measurement
 flow and the validation do not use it, and no existing path or link changed when it was installed. Harden and check a
-layout for a shuttle with this set, and keep taking the numbers of a paper from the measurement set. Do not mix the two
-in one run. **Measuring the power of a layout that the tapeout set made is not mixing:** run the gate-level
+layout for a shuttle with this set. Since 2027-01-01 a project may also take its measurements from it (the header's
+"Two flows"); do not mix the two sets in one run. **Measuring the power of a layout that the tapeout set made is
+not mixing:** run the gate-level
 simulation and the power step of sections 7 and 8 on that layout's own netlist, SDF and SPEF, with the liberty
 files of the PDK it was made with (`/media/pdk/sky130_3e0e31d`) and the OpenSTA of the measurement set, and state
 all of that with the number (8.8). Such a number describes that layout, with its antenna diodes, fill and
-margins; do not compare it with a measurement-set number as if only the design differed. This path was not run
-on the reference installation yet.
+margins; do not compare it with a measurement-set number as if only the design differed.
+
+**The path was run on five layouts of the ChipFoundry flow** (2027-01-01, one 32-bit RISC-V core behind one clock
+gate, and the same core with a debug block; ten runs). No SDF annotation error, no SPEF entry without a net, every
+measured activity annotated, and the data writes of the netlist equal to the RTL's. Two details: the decap cell of
+the `sky130_ef_sc_hd` library has no liberty entry, so OpenSTA makes it a black box and does not count its leakage;
+and the antenna diodes show a small negative internal power (−0.03 µW for 10 000 cells), so a sum by kind has a
+negative row.
+
+**One core in both flows** (energy per clock cycle, because the layouts have different clocks: 40 ns in the
+ChipFoundry flow with the shuttle template's settings, 100 ns in the experimental flow with the settings of 5.1;
+`tools/flow_added_power.py --netlist`). This shows where the energy sits in each layout. It is not a comparison of
+the tools alone: synthesis settings, margins, utilisation, diodes and port buffers differ too.
+
+| | experimental flow | ChipFoundry flow | ChipFoundry flow, root buffer `clkbuf_4` |
+|---|---|---|---|
+| at work, pJ | 122.5 | 130.7 | 130.0 |
+| clock network | 29.9 | 35.5 | 33.3 |
+| dummy loads (cells) | 2.6 (48) | 5.5 (165) | 5.6 (165) |
+| CTS delay buffers | 1.2 | none | none |
+| hold buffers (cells) | 1.6 (552) | 5.3 (1 062) | 6.1 (1 095) |
+| repair buffers | 24.4 | 11.6 | 12.0 |
+| waiting, clock gate closed, pJ | 3.39 | 1.80 | 1.38 |
+| root clock network while waiting | 2.67 | 1.08 | 0.66 |
+
+- **Waiting, the ChipFoundry layout draws half**, because its clock tree step does not balance latencies and so
+  has no delay buffers on the free clock (section 3). The design's own cells draw the same in both while waiting.
+- **At work it draws 7 % more here.** Its dummy loads are twice as large (4 % of the core), and its hold buffers
+  cost more with the template's margins (0.4 and 0.2 ns against 0.1 ns). Its repair buffers cost half, and its
+  design cells 10 pJ more; these could not be separated from the other differences.
+- **`CTS_ROOT_BUFFER: sky130_fd_sc_hd__clkbuf_4` works in the ChipFoundry flow too:** the waiting energy fell by
+  23 %, with DRC and LVS clean. The worst hold slack over nine corners was +0.034 instead of +0.121 ns.
+- Its OpenROAD has `-dont_use_dummy_load` and no `-no_insertion_delay`; its `cts.tcl` passes neither.
 
 | what | version | where (reference installation) | pinned by |
 |---|---|---|---|
@@ -1701,3 +1750,4 @@ When tapeout work verifies any of this, report it through the inbox.
 | 6.41 | 2027-01-01 | measured: without CTS latency balancing the adder-tree core gains 3.5 %, the latch core fails hold by 2 to 3 ns at 30 %, and the large decoder with three levels of clock gates is accepted; the flow-side remedies on that decoder (no clock NDR, fixed gates) cut its run from 455 to 163 min and its hold failure from 0.50 to 0.09 ns (3); a setup miss of 1.6 fs on a latch design (5.1) |
 | 6.42 | 2027-01-01 | corrections to 6.41: the latch core's failures without latency balancing are the detoured clock net of 5.3, traced to the same branch as in the baseline's failing attempt; what the two runs on the large decoder show waits for its control (3). The clock-net checker on 17 later attempts: all 8 failures above 2 ns warned, 2 of 5 small failures, 1 false alarm in 4 passes (5.3) |
 | 6.43 | 2027-01-01 | owner's decision: a setup or hold miss below 0.001 ns counts as met in `harden_ladder.sh`, `check_metrics.py` and the validation's sign-off (5.1) |
+| 6.44 | 2027-01-01 | owner's decision: two supported flows, the experimental flow (section 1) and the ChipFoundry flow (12.1), and a project may choose (header, 12.1). From the inbox, checked: the power path on layouts of the ChipFoundry flow works, and one core in both flows (12.1); a sparser layout shortens the longest path by 1 to 6 % (5.3) |

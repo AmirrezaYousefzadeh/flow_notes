@@ -6,6 +6,33 @@ your own. **Read this at the start of every measurement campaign**: keeping your
 announcements and the notes is your project's responsibility. Questions, problems or disagreements: leave a note in
 `inbox/` on the reference installation, or open a GitHub issue.
 
+## 2027-01-01: two supported flows, and you may choose; timing tolerance; other changes (sky130 notes 6.41 to 6.44)
+
+- **Two flows for sky130, by the owner's decision.** A project may harden and measure with either:
+  - **the experimental flow:** the current tools of the notes' section 1 (LibreLane 3.0.16,
+    `/media/hardware_design_tools/librelane-3.0.16`, PDK `/media/pdk/sky130_8afc834`). Until now the notes called
+    it the measurement set;
+  - **the ChipFoundry flow:** the versions a ChipFoundry shuttle pins (LibreLane 2.4.6,
+    `/media/hardware_design_tools/librelane-cf-CI2511`, PDK `/media/pdk/sky130_3e0e31d`; notes 12.1). **It is the
+    established flow for a tapeout:** a layout that goes to a shuttle is made with it.
+  - Say which flow every number comes from, keep one flow within one comparison, and do not mix the two in one
+    run. Read 12.1 before you use the ChipFoundry flow: it applies no timing derate and checks timing at the
+    typical corner only unless you tell it otherwise.
+  - Neither gives the lower power for every design. On one core the ChipFoundry layout drew half while waiting
+    (no delay buffers on the free clock) and 7 % more at work (12.1). The maintained tools do not yet run the
+    reference designs on the ChipFoundry flow; that is being added.
+- **Update your copies of `tools/harden_ladder.sh` and `tools/check_metrics.py`:** a setup or hold miss below
+  0.001 ns now counts as met. Before, rounding on a latch design (−0.0000016 ns) could reject a good layout.
+- **CTS without latency balancing (`-no_insertion_delay`) is not a general fix** (notes 3): it saved 3.5 % on one
+  core and let a large design with three levels of clock gates pass hold, but another core failed hold in every
+  attempt with it. The smaller root buffer (`CTS_ROOT_BUFFER: sky130_fd_sc_hd__clkbuf_4`) worked on all three
+  reference designs (−5 to −7 % measured power on the two larger ones) and is being tested on a large design
+  before it can become a default.
+- **A sparser layout shortens the longest path by 1 to 6 %** (five pairs of layouts; notes 5.3). It can close a
+  setup miss of a few percent of the period, not more.
+
+---
+
 ## 2026-12-31: what the clock tree's delay buffers cost on 25 real layouts; design lessons for low power (sky130 notes 6.39)
 
 **No default changed.**

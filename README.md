@@ -15,7 +15,7 @@ apply there; on any shared machine similar rules are wise.
 | file | read it |
 |---|---|
 | [ANNOUNCEMENTS.md](ANNOUNCEMENTS.md) | at the start of every measurement campaign: new default versions, changed rules |
-| [skywater130_flow_notes.md](skywater130_flow_notes.md) | before any sky130 work: LibreLane hardening, sign-off, Icarus gate-level simulation with SDF, OpenSTA per-pin power, SRAM22, latch memories, other sky130 libraries and PDKs |
+| [skywater130_flow_notes.md](skywater130_flow_notes.md) | before any sky130 work (two supported flows: the experimental flow with current tools, and the ChipFoundry flow that a shuttle pins; its header says how to choose): LibreLane hardening, sign-off, Icarus gate-level simulation with SDF, OpenSTA per-pin power, SRAM22, latch memories, other sky130 libraries and PDKs |
 | [ASAP7_flow_notes.md](ASAP7_flow_notes.md) | before any ASAP7 work: OpenROAD-flow-scripts, library flavours, corners and units, gate-level simulation, power |
 | [tools/](tools/README.md) | maintained reference tools the notes refer to; copy them, and record the commit you copied |
 | [validation/](validation/README.md) | the four reference designs, the flow that hardens and measures them, and their stored results |
