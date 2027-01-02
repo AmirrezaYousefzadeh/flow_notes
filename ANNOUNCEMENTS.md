@@ -6,6 +6,18 @@ your own. **Read this at the start of every measurement campaign**: keeping your
 announcements and the notes is your project's responsibility. Questions, problems or disagreements: leave a note in
 `inbox/` on the reference installation, or open a GitHub issue.
 
+## 2027-01-02: the smaller root clock buffer stays an option (sky130 notes 6.46, 6.47)
+
+- **`CTS_ROOT_BUFFER: sky130_fd_sc_hd__clkbuf_4` is not a default.** It saved 5 to 7 % of the measured power on
+  two reference designs. On a large design with 1 388 clock gates in three levels it made hold fail by 0.61 ns
+  instead of 0.09 ns: CTS builds its delay buffers from the same cell, and chains of the weaker ones on long
+  wires gave 2.85 ns of skew (notes 3 and 5.1). Try it on your design with its own hold check.
+- **The remedies for a large design with many small clock gates are confirmed by a control run** (notes 3): no
+  clock NDR and gates fixed before CTS removed the stalled hold repair and cut the routing time to a third; CTS
+  without latency balancing then met hold. One design and one placement.
+- **Count tie cells out of a synthesis cell count** (notes 4): one design had 45 861 `conb_1` among 125 327
+  cells after synthesis, and 261 in its layout.
+
 ## 2027-01-01: two supported flows, and you may choose; timing tolerance; other changes (sky130 notes 6.41 to 6.44)
 
 - **Two flows for sky130, by the owner's decision.** A project may harden and measure with either:
